@@ -170,7 +170,8 @@ function onFrame(now) {
     if (side !== T.side) { T.side = side; T.since = now; T.lastFire = 0; }
     if (side && now - T.since > 350 && now - T.lastFire > 1200 && gz) { T.lastFire = now;
       const pre = gzHist.filter(h => now - h[0] > 450 && now - h[0] < 1000), md = v => [...v].sort((p, q) => p - q)[Math.floor(v.length / 2)];
-      const before = pre.length ? [0, md(pre.map(h => h[1])), md(pre.map(h => h[2]))] : [0, gz[0], gz[1]];   // where you looked just before the head started to tilt const dir = side < 0 ? 'left' : 'right';
+      const before = pre.length ? [0, md(pre.map(h => h[1])), md(pre.map(h => h[2]))] : [0, gz[0], gz[1]];
+      const dir = side < 0 ? 'left' : 'right';   // 'before' = where you looked just before the head started to tilt
       log('tilt', {dir, x: Math.round(before[1]), y: Math.round(before[2]), roll: +d.toFixed(1)}); onTilt && onTilt(dir, before[1], before[2]); } }
 }
 const clampX = x => Math.max(10, Math.min(innerWidth - 10, x)), clampY = y => Math.max(10, Math.min(innerHeight - 10, y));
