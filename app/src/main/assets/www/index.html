@@ -152,11 +152,16 @@ function eyesState() {
 }
 function onFrame(now) {
   if (!F.ok) return;
-  const st = eyesState(), g = $('gaze');
+  let st = eyesState(); const g = $('gaze');
   if (aim && st === 'open') { const p = predict(aim, featEyes, F);
     gz = gz ? [gz[0] + (p[0] - gz[0]) * 0.4, gz[1] + (p[1] - gz[1]) * 0.4] : p;
     g.style.display = 'block'; g.style.left = clampX(gz[0]) + 'px'; g.style.top = clampY(gz[1]) + 'px';
     const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F), p[0], p[1]]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
+  // build 7: a tilted head makes one eye look smaller to the camera; no wink while tilted more than 6 degrees, or for 0.4 s after
+  if (T.roll0 !== null && Math.abs(F.roll - T.roll0) > 6) W.tiltAt = now;
+  const tiltBlock = W.tiltAt && now - W.tiltAt < 400;
+  if (st === 'wink' && tiltBlock && !W.on) { if (!W.blockLogged) { W.blockLogged = true; log('wink_tilt_blocked', {roll: +(F.roll - T.roll0).toFixed(1)}); } st = 'open'; }
+  if (!tiltBlock) W.blockLogged = false;
   g.classList.toggle('wink', st === 'wink');
   // build 6: aim = middle of the RAW looks from 0.15-0.9 s before the wink (more looks = about half the error, checked on build 5's samples)
   const fireWink = late => { W.fired = true;
@@ -165,7 +170,8 @@ function onFrame(now) {
     beep(1175, 0.1); log('wink', {n: W.hist.length, x: Math.round(ax), y: Math.round(ay), late, dur: Math.round(now - W.t0)});
     onWink && onWink(ax, ay, W.hist); };
   if (st === 'wink') { if (!W.on) { W.on = true; W.fired = false; W.t0 = now;
-      W.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 900 && h[3] > 0.8); if (!W.hist.length && gzHist.length) W.hist = [gzHist[gzHist.length - 1]]; }
+      // build 7: no 80% lid rule (looking down lowers the lids; bottom-row winks were left with 1 look)
+      W.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 900); if (!W.hist.length && gzHist.length) W.hist = [gzHist[gzHist.length - 1]]; }
     if (!W.fired && now - W.t0 >= 150 && W.hist.length) fireWink(false); }
   else if (W.on) { W.on = false;
     // build 6: at ~6 pictures a second the eye is often open again by the next picture; a wink that lasted long enough still counts
