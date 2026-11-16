@@ -107,7 +107,8 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         val tFace = SystemClock.elapsedRealtime() - t0
         val lm = res.faceLandmarks().firstOrNull() ?: return """{"ok":false,"msFace":$tFace}"""
         val W = img.width.toFloat(); val H = img.height.toFloat()
-        fun x(i: Int) = lm[i].x() * W; fun y(i: Int) = lm[i].y() * H
+        fun x(i: Int): Float = lm[i].x() * W
+        fun y(i: Int): Float = lm[i].y() * H
         val t1 = SystemClock.elapsedRealtime()
         val eR = readEye(img, x(33), y(33), x(133), y(133), false)     // person's right eye
         val eL = readEye(img, x(362), y(362), x(263), y(263), true)    // person's left eye, mirrored like the training pictures
