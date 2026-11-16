@@ -118,8 +118,9 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         fun y(i: Int): Float = lm[i].y() * H
         val t1 = SystemClock.elapsedRealtime()
         turn++
-        if (turn % 2 == 0 || lastR.isEmpty()) { lastR = readEye(img, x(33), y(33), x(133), y(133), false); maybeSave("R") }     // person's right eye
-        if (turn % 2 == 1 || lastL.isEmpty()) { lastL = readEye(img, x(362), y(362), x(263), y(263), true); maybeSave("L") }   // person's left eye, mirrored like the training pictures
+        val pair = savePairDue()     // build 6: now and then both eyes from the SAME picture, both saved, so the two cuts can be compared
+        if (pair || turn % 2 == 0 || lastR.isEmpty()) { lastR = readEye(img, x(33), y(33), x(133), y(133), false); if (pair) save("R") }     // person's right eye
+        if (pair || turn % 2 == 1 || lastL.isEmpty()) { lastL = readEye(img, x(362), y(362), x(263), y(263), true); if (pair) save("L") }   // person's left eye, mirrored like the training pictures
         val eR = lastR; val eL = lastL
         val tEyes = SystemClock.elapsedRealtime() - t1
         val bs = HashMap<String, Float>()
@@ -134,13 +135,16 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
             """"span":$span,"msFace":$tFace,"msEyes":$tEyes}"""
     }
 
-    /** a few eye pictures, exactly as the engine sees them, kept so CC can check the cut (first 8, one every 4 s) */
-    private fun maybeSave(which: String) {
-        val d = saveDir ?: return; val now = SystemClock.elapsedRealtime()
-        if (saved >= 8 || now - savedAt < 4000) return
-        saved++; savedAt = now
+    /** 8 pairs of eye pictures (right + left from the same moment), exactly as the engine sees them, one pair every 4 s */
+    private fun savePairDue(): Boolean {
+        if (saveDir == null || saved >= 8) return false
+        val now = SystemClock.elapsedRealtime(); if (now - savedAt < 4000) return false
+        saved++; savedAt = now; return true
+    }
+    private fun save(which: String) {
+        val d = saveDir ?: return
         val g = eyeBmp.copy(Bitmap.Config.ARGB_8888, false)
-        try { File(d, "eye-$saved-$which.png").outputStream().use { g.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) {}
+        try { File(d, "pair-$saved-$which.png").outputStream().use { g.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) {}
     }
 
     fun close() { face.close(); gaze.close() }

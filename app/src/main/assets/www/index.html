@@ -156,16 +156,21 @@ function onFrame(now) {
   if (aim && st === 'open') { const p = predict(aim, featEyes, F);
     gz = gz ? [gz[0] + (p[0] - gz[0]) * 0.4, gz[1] + (p[1] - gz[1]) * 0.4] : p;
     g.style.display = 'block'; g.style.left = clampX(gz[0]) + 'px'; g.style.top = clampY(gz[1]) + 'px';
-    const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F)]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
+    const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F), p[0], p[1]]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
   g.classList.toggle('wink', st === 'wink');
+  // build 6: aim = middle of the RAW looks from 0.15-0.9 s before the wink (more looks = about half the error, checked on build 5's samples)
+  const fireWink = late => { W.fired = true;
+    const md = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+    const ax = md(W.hist.map(h => h[6] ?? h[1])), ay = md(W.hist.map(h => h[7] ?? h[2]));
+    beep(1175, 0.1); log('wink', {n: W.hist.length, x: Math.round(ax), y: Math.round(ay), late, dur: Math.round(now - W.t0)});
+    onWink && onWink(ax, ay, W.hist); };
   if (st === 'wink') { if (!W.on) { W.on = true; W.fired = false; W.t0 = now;
-      W.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 700 && h[3] > 0.8); if (!W.hist.length && gzHist.length) W.hist = [gzHist[gzHist.length - 1]]; }
-    if (!W.fired && now - W.t0 >= 150 && W.hist.length) { W.fired = true;
-      const md = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-      const ax = md(W.hist.map(h => h[1])), ay = md(W.hist.map(h => h[2]));
-      beep(1175, 0.1); log('wink', {n: W.hist.length, x: Math.round(ax), y: Math.round(ay)});
-      onWink && onWink(ax, ay, W.hist); } }
-  else if (W.on) { W.on = false; if (!W.fired) log('wink_dropped', {dur: Math.round(now - W.t0)}); }
+      W.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 900 && h[3] > 0.8); if (!W.hist.length && gzHist.length) W.hist = [gzHist[gzHist.length - 1]]; }
+    if (!W.fired && now - W.t0 >= 150 && W.hist.length) fireWink(false); }
+  else if (W.on) { W.on = false;
+    // build 6: at ~6 pictures a second the eye is often open again by the next picture; a wink that lasted long enough still counts
+    if (!W.fired && W.hist.length && now - W.t0 >= 120 && now - W.t0 <= 1500) fireWink(true);
+    else if (!W.fired) log('wink_dropped', {dur: Math.round(now - W.t0)}); }
   if (T.thL !== null) { const r = F.roll, d = r - T.roll0, side = d > T.thL - T.roll0 ? -1 : d < T.thR - T.roll0 ? 1 : 0;
     if (side !== T.side) { T.side = side; T.since = now; T.lastFire = 0; }
     if (side && now - T.since > 350 && now - T.lastFire > 1200 && gz) { T.lastFire = now;
