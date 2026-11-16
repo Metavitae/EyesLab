@@ -154,7 +154,7 @@ function onFrame(now) {
   if (!F.ok) return;
   const st = eyesState(), g = $('gaze');
   if (aim && st === 'open') { const p = predict(aim, featEyes, F);
-    gz = gz ? [gz[0] + (p[0] - gz[0]) * 0.6, gz[1] + (p[1] - gz[1]) * 0.6] : p;
+    gz = gz ? [gz[0] + (p[0] - gz[0]) * 0.4, gz[1] + (p[1] - gz[1]) * 0.4] : p;
     g.style.display = 'block'; g.style.left = clampX(gz[0]) + 'px'; g.style.top = clampY(gz[1]) + 'px';
     const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F)]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
   g.classList.toggle('wink', st === 'wink');
@@ -185,7 +185,7 @@ async function dots() {
   const d = $('dot'); d.style.display = 'block'; const opens = [];
   for (const i of order) { const [x, y] = pts[i]; d.style.left = x + 'px'; d.style.top = y + 'px'; beep(660, 0.08, 0.15);
     await sleep(800); await waitFace(); d.classList.add('collect'); const t0 = performance.now(); let lastT = 0; const mine = [];
-    while (performance.now() - t0 < 1800) { if (F.ok && F.t !== lastT) { lastT = F.t; mine.push({f: featFull(F), o: Math.min(F.openL, F.openR), oL: F.openL, oR: F.openR}); } await sleep(15); }
+    while (performance.now() - t0 < 2600) { if (F.ok && F.t !== lastT) { lastT = F.t; mine.push({f: featFull(F), o: Math.min(F.openL, F.openR), oL: F.openL, oR: F.openR}); } await sleep(15); }
     d.classList.remove('collect');
     const mid = [...mine].map(s => s.o).sort((a, b) => a - b)[Math.floor(mine.length / 2)];
     for (const s of mine) if (s.o >= mid * 0.6) { remember(s.f, x, y, 'dot'); if (y < innerHeight * 0.6) opens.push(s); } }

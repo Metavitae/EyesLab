@@ -20,6 +20,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import java.io.File
 import java.util.Locale
@@ -55,7 +58,7 @@ class MainActivity : ComponentActivity() {
         // load the engines in the background, then time one eye silently (logged, no camera)
         exec.execute {
             try {
-                val e = Eyes(this) { appendLog(it) }; eyes = e
+                val e = Eyes(this) { appendLog(it) }; e.saveDir = File(files, "eyes").apply { mkdirs() }; eyes = e
                 val bench = e.bench()
                 appendLog("""{"type":"engines","note":"${e.engineNote}","benchEyeMs":"$bench"}""")
                 js("onNative('ready')")
@@ -75,8 +78,10 @@ class MainActivity : ComponentActivity() {
         val fut = ProcessCameraProvider.getInstance(this)
         fut.addListener({
             val provider = fut.get(); provider.unbindAll()
-            @Suppress("DEPRECATION")
-            val analysis = ImageAnalysis.Builder().setTargetResolution(Size(1280, 960))
+            val sel = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build()
+            val analysis = ImageAnalysis.Builder().setResolutionSelector(sel)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build()
             var said = false
@@ -84,7 +89,8 @@ class MainActivity : ComponentActivity() {
                 val e = eyes
                 if (e == null) { proxy.close(); return@setAnalyzer }
                 val bmp = proxy.toBitmap(); val rot = proxy.imageInfo.rotationDegrees; proxy.close()
-                val up = if (rot == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot.toFloat()) }, true)
+                val k = minOf(1f, 1280f / maxOf(bmp.width, bmp.height))   // big camera pictures shrunk to at most 1280 px
+                val up = if (rot == 0 && k == 1f) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postScale(k, k); postRotate(rot.toFloat()) }, true)
                 if (!said) { said = true; appendLog("""{"type":"camera","size":"${bmp.width}x${bmp.height}","rot":$rot}""") }
                 val line = try { e.read(up) } catch (t: Throwable) { """{"ok":false,"err":${q(t.toString())}}""" }
                 js("onEyes($line)")

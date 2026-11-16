@@ -34,6 +34,12 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val px = IntArray(160 * 96)
     private var lastTs = 0L
+    private var turn = 0
+    private var lastR = ""
+    private var lastL = ""
+    private var saved = 0
+    private var savedAt = 0L
+    var saveDir: File? = null
 
     init {
         fun opts(d: Delegate) = FaceLandmarker.FaceLandmarkerOptions.builder()
@@ -94,7 +100,8 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         for (i in px.indices) { val p = px[i]; val v = (((p shr 16) and 255) * 299 + ((p shr 8) and 255) * 587 + (p and 255) * 114) / 1000; g[i] = v; hist[v]++ }
         var cdf = 0; var cmin = 0; val lut = FloatArray(256)
         for (i in 0 until 256) { cdf += hist[i]; if (cmin == 0 && cdf > 0) cmin = cdf; lut[i] = Math.round((cdf - cmin).toFloat() / maxOf(1, g.size - cmin) * 255f) / 255f }
-        val buf = FloatBuffer.allocate(px.size); for (v in g) buf.put(lut[v]); buf.rewind()
+        val buf = FloatBuffer.allocate(px.size); for (i in g.indices) { val e = lut[g[i]]; buf.put(e); val c = (e * 255).toInt(); px[i] = (0xFF shl 24) or (c shl 16) or (c shl 8) or c }; buf.rewind()
+        eyeBmp.setPixels(px, 0, 160, 0, 0, 160, 96)
         val o = runEye(buf); val s = if (flip) -1f else 1f
         return """{"pitch":${o[0]},"yaw":${o[1] * s},"dx":${o[2] / 80f * s},"dy":${o[3] / 48f}}"""
     }
@@ -110,8 +117,10 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         fun x(i: Int): Float = lm[i].x() * W
         fun y(i: Int): Float = lm[i].y() * H
         val t1 = SystemClock.elapsedRealtime()
-        val eR = readEye(img, x(33), y(33), x(133), y(133), false)     // person's right eye
-        val eL = readEye(img, x(362), y(362), x(263), y(263), true)    // person's left eye, mirrored like the training pictures
+        turn++
+        if (turn % 2 == 0 || lastR.isEmpty()) { lastR = readEye(img, x(33), y(33), x(133), y(133), false); maybeSave("R") }     // person's right eye
+        if (turn % 2 == 1 || lastL.isEmpty()) { lastL = readEye(img, x(362), y(362), x(263), y(263), true); maybeSave("L") }   // person's left eye, mirrored like the training pictures
+        val eR = lastR; val eL = lastL
         val tEyes = SystemClock.elapsedRealtime() - t1
         val bs = HashMap<String, Float>()
         res.faceBlendshapes().ifPresent { l -> l.firstOrNull()?.forEach { c -> bs[c.categoryName()] = c.score() } }
@@ -123,6 +132,15 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
             """"openR":${lid(159, 145, 33, 133)},"openL":${lid(386, 374, 362, 263)},"roll":$roll,""" +
             """"hx":${mat?.get(8) ?: 0f},"hy":${mat?.get(9) ?: 0f},"cx":${(lm[33].x() + lm[263].x()) / 2},"cy":${(lm[33].y() + lm[263].y()) / 2},""" +
             """"span":$span,"msFace":$tFace,"msEyes":$tEyes}"""
+    }
+
+    /** a few eye pictures, exactly as the engine sees them, kept so CC can check the cut (first 8, one every 4 s) */
+    private fun maybeSave(which: String) {
+        val d = saveDir ?: return; val now = SystemClock.elapsedRealtime()
+        if (saved >= 8 || now - savedAt < 4000) return
+        saved++; savedAt = now
+        val g = eyeBmp.copy(Bitmap.Config.ARGB_8888, false)
+        try { File(d, "eye-$saved-$which.png").outputStream().use { g.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) {}
     }
 
     fun close() { face.close(); gaze.close() }
