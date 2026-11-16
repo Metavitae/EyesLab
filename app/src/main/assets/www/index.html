@@ -138,7 +138,7 @@ const predict = (m, fe, f) => [m.x(fe(f)) * innerWidth, m.y(fe(f)) * innerHeight
 
 // ---------- live pointer + wink + tilt ----------
 let gz = null, gzHist = [], base = null;
-const W = {on: false}, T = {roll0: null, thL: null, thR: null, side: 0, since: 0, lastFire: 0};
+const W = {on: false}, E1 = {on: false}, T = {roll0: null, thL: null, thR: null, side: 0, since: 0, lastFire: 0};
 let onWink = null, onTilt = null;
 function ratios() { return base ? [F.openL / base.L, F.openR / base.R] : [1, 1]; }
 function eyesState() {
@@ -158,8 +158,16 @@ function onFrame(now) {
     g.style.display = 'block'; g.style.left = clampX(gz[0]) + 'px'; g.style.top = clampY(gz[1]) + 'px';
     const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F), p[0], p[1]]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
   // build 7: a tilted head makes one eye look smaller to the camera; no wink while tilted more than 6 degrees, or for 0.4 s after
-  if (T.roll0 !== null && Math.abs(F.roll - T.roll0) > 6) W.tiltAt = now;
-  const tiltBlock = W.tiltAt && now - W.tiltAt < 400;
+  // build 8: wider guard (4 degrees, 1 s after) - build 7 still let 2 winks through around a left tilt
+  if (T.roll0 !== null && Math.abs(F.roll - T.roll0) > 4) W.tiltAt = now;
+  const tiltBlock = W.tiltAt && now - W.tiltAt < 1000;
+  // build 8: every moment ONE eye goes down (even short or not shut enough to count), logged when it ends: why a wink was not seen
+  { const [rl, rr] = ratios(), lo = Math.min(rl, rr), hi = Math.max(rl, rr);
+    if (lo < 0.65 && hi > 0.65) { if (!E1.on) Object.assign(E1, {on: true, t0: now, minL: rl, minR: rr, maxB: 0, wink: false, x: gz ? gz[0] : null, y: gz ? gz[1] : null, roll: T.roll0 !== null ? F.roll - T.roll0 : null});
+      E1.minL = Math.min(E1.minL, rl); E1.minR = Math.min(E1.minR, rr); E1.maxB = Math.max(E1.maxB, F.bL, F.bR); if (st === 'wink') E1.wink = true; }
+    else if (E1.on) { E1.on = false;
+      log('one_eye', {dur: Math.round(now - E1.t0), minL: +E1.minL.toFixed(2), minR: +E1.minR.toFixed(2), blink: +E1.maxB.toFixed(2), wink: E1.wink, blocked: !!tiltBlock,
+        x: E1.x === null ? null : Math.round(E1.x), y: E1.y === null ? null : Math.round(E1.y), roll: E1.roll === null ? null : +E1.roll.toFixed(1)}); } }
   if (st === 'wink' && tiltBlock && !W.on) { if (!W.blockLogged) { W.blockLogged = true; log('wink_tilt_blocked', {roll: +(F.roll - T.roll0).toFixed(1)}); } st = 'open'; }
   if (!tiltBlock) W.blockLogged = false;
   g.classList.toggle('wink', st === 'wink');
