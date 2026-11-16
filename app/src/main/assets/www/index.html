@@ -40,6 +40,14 @@ button.alt{background:transparent;color:var(--navy);border:2px solid var(--navy)
 #result{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;z-index:40;background:var(--cream)}
 #result .big{font-size:30px;line-height:1.5}
 #result .row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+#fine{position:fixed;inset:44px 12px 40px;display:none;grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(8,1fr);gap:8px;z-index:5}
+#fine div{border-radius:12px;background:var(--paper);border:2px solid rgba(28,42,74,.12)}
+#fine div.lit{background:var(--orange);border-color:var(--orange)}
+#fine div.hit{background:var(--ok)}#fine div.miss{background:var(--bad)}
+#star{position:fixed;width:26px;height:26px;margin:-13px 0 0 -13px;z-index:31;pointer-events:none;display:none}
+#star::before,#star::after{content:"";position:absolute;left:11px;top:0;width:4px;height:26px;border-radius:2px;background:var(--navy)}
+#star::after{transform:rotate(90deg)}
+body.fine #gaze{display:none!important}
 </style></head>
 <body>
 <div id="start">
@@ -47,9 +55,12 @@ button.alt{background:transparent;color:var(--navy);border:2px solid var(--navy)
   <p>1 · Follow the dot with your eyes.<br>2 · Look at the orange box, then wink or blink twice.<br>3 · Tilt your head when the voice says.</p>
   <p id="mem" style="font-size:16px;opacity:.7"></p>
   <button id="go">START</button>
+  <button class="alt" id="go2">SMALL BOXES · FINGER + EYES</button>
   <p id="load" style="font-size:15px;opacity:.6">loading the eye engine…</p>
 </div>
 <div id="grid"></div>
+<div id="fine"></div>
+<div id="star"></div>
 <div id="scroller"><div id="list"></div><div id="strip"></div></div>
 <div id="say"></div>
 <div id="dot"></div>
@@ -98,12 +109,13 @@ function remember(f, x, y, src, sp) { const o = {f: f.map(v => +v.toFixed(5)), x
 
 // ---------- per-frame reading (pushed in from the phone side) ----------
 const F = {ok: false};
-let frames = 0, fpsT = performance.now(), fps = 0, msEye = 0, msFace = 0;
+let frames = 0, fpsT = performance.now(), fps = 0, msEye = 0, msFace = 0, msHand = 0, HAND = null;
 window.onEyes = d => {
   const now = performance.now();
   if (d.ok) { Object.assign(F, d); F.ok = true; F.t = now; msEye = d.msEyes; msFace = d.msFace; } else F.ok = false;
+  HAND = d.hand || null; msHand = d.msHand || 0; if (FINE.mode) fineFrame(now);
   frames++; onFrame(now);
-  if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; hud(); log('tick', {fps: +fps.toFixed(1), msFace, msEyes: msEye, face: F.ok, span: F.ok ? +F.span.toFixed(3) : null, err: d.err}); }
+  if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; hud(); log('tick', {fps: +fps.toFixed(1), msFace, msEyes: msEye, msHand, hand: !!HAND, tempC: FINE.mode ? tempC() : undefined, face: F.ok, span: F.ok ? +F.span.toFixed(3) : null, err: d.err}); }
 };
 function hud() { $('h-fps').textContent = fps.toFixed(0) + ' fps'; $('h-face').textContent = F.ok ? 'face ' + (F.span * 100).toFixed(0) + '%' : 'no face'; $('h-ms').textContent = 'face ' + msFace + ' ms · eyes ' + msEye + ' ms'; }
 
@@ -220,13 +232,13 @@ function onFrame(now) {
   if (!tiltBlock) W.blockLogged = false;
   g.classList.toggle('wink', st === 'wink');
   // build 10: DOUBLE BLINK = click (founder's way round the squint): two short closings of both eyes, the second starting within 0.7 s of the first ending
-  if (st === 'shut') { if (!B.on) { B.on = true; B.t0 = now; if (!B.prevEnd || now - B.prevEnd > 700) B.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 900); } }
+  if (st === 'shut') { if (!B.on) { B.on = true; B.t0 = now; if (!B.prevEnd || now - B.prevEnd > 700) { B.first = now; B.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 900); } } }
   else if (B.on) { B.on = false; const d = now - B.t0;
     if (d >= 60 && d <= 450) { if (B.prevEnd && B.t0 - B.prevEnd <= 700 && B.hist && B.hist.length && !tiltBlock && !W.on) {
         const md = a => { const q = [...a].sort((x, y) => x - y); return q[Math.floor(q.length / 2)]; };
         const ax = md(B.hist.map(h => h[6] ?? h[1])), ay = md(B.hist.map(h => h[7] ?? h[2]));
         beep(1175, 0.1); log('wink', {n: B.hist.length, x: Math.round(ax), y: Math.round(ay), how: 'double_blink', gap: Math.round(B.t0 - B.prevEnd)});
-        B.prevEnd = 0; if (onWink) lastHow.db++; onWink && onWink(ax, ay, B.hist); }
+        B.prevEnd = 0; if (onWink) lastHow.db++; onWink && onWink(ax, ay, B.hist, B.first); }
       else B.prevEnd = now; }
     else B.prevEnd = 0; }
   // build 6: aim = middle of the RAW looks from 0.15-0.9 s before the wink (more looks = about half the error, checked on build 5's samples)
@@ -234,7 +246,7 @@ function onFrame(now) {
     const md = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
     const ax = md(W.hist.map(h => h[6] ?? h[1])), ay = md(W.hist.map(h => h[7] ?? h[2]));
     beep(1175, 0.1); log('wink', {n: W.hist.length, x: Math.round(ax), y: Math.round(ay), late, dur: Math.round(now - W.t0), squint: !!W.sq, how: 'wink'});
-    if (onWink && W.sq) lastHow.sq++; onWink && onWink(ax, ay, W.hist); };
+    if (onWink && W.sq) lastHow.sq++; onWink && onWink(ax, ay, W.hist, W.t0); };
   if (st === 'wink') { if (!W.on) { W.on = true; W.fired = false; W.t0 = now;
       // build 7: no 80% lid rule (looking down lowers the lids; bottom-row winks were left with 1 look)
       W.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 900); if (!W.hist.length && gzHist.length) W.hist = [gzHist[gzHist.length - 1]]; }
@@ -322,6 +334,65 @@ async function tiltTest() {
     (want === 'list' ? list : strip).classList.remove('focus'); say(''); await sleep(1500); }
   sc.style.display = 'none'; return res;
 }
+// ---------- build 11: SMALL BOXES - finger only / eyes + finger / eyes only ----------
+// eyes + finger ("MAGIC pointing"): the eyes make the big jump, the finger does the last bit, a wink clicks.
+const FINE = {mode: null, star: null, hist: [], ema: null, anchor: null, ref: null, eyeAt: null, eyeAway: 0, still: []};
+const tempC = () => { try { return +(+HL.temp()).toFixed(1); } catch (e) { return null; } };
+function fingerPx(h) {      // Handloft's mapping: middle of the picture covers the screen, mirrored, more reach when the hand is far
+  const gain = Math.min(4, Math.max(1, 0.26 / Math.max(1e-3, h.size)));
+  const x = 0.5 + (h.x - 0.5) * gain / 0.6, y = 0.5 + (h.y - 0.38) * gain / 0.6;
+  return [(1 - x) * innerWidth, y * innerHeight];
+}
+function fineFrame(now) {
+  const st = $('star'); let p = null;
+  if (FINE.mode === 'eyes') p = gz;
+  else if (HAND) { let f = fingerPx(HAND);
+    FINE.ema = FINE.ema ? [FINE.ema[0] + (f[0] - FINE.ema[0]) * 0.5, FINE.ema[1] + (f[1] - FINE.ema[1]) * 0.5] : f; f = FINE.ema;
+    if (FINE.mode === 'finger') p = f;
+    else {      // magic
+      FINE.still.push([now, f[0], f[1]]); while (FINE.still.length && now - FINE.still[0][0] > 300) FINE.still.shift();
+      const moved = FINE.still.length ? Math.max(...FINE.still.map(q => Math.hypot(q[1] - f[0], q[2] - f[1]))) : 0;
+      if (gz && (!FINE.anchor || !FINE.eyeAt)) { FINE.anchor = [...gz]; FINE.ref = [...f]; FINE.eyeAt = [...gz]; }
+      // the eyes moved far (not the finger): jump the star there, the finger keeps fine control from here
+      if (gz && FINE.eyeAt && Math.hypot(gz[0] - FINE.eyeAt[0], gz[1] - FINE.eyeAt[1]) > 150) { if (!FINE.eyeAway) FINE.eyeAway = now;
+        if (now - FINE.eyeAway > 350 && moved < 30) { FINE.anchor = [...gz]; FINE.ref = [...f]; FINE.eyeAt = [...gz]; FINE.eyeAway = 0; FINE.jumps++; } }
+      else FINE.eyeAway = 0;
+      if (FINE.anchor) p = [FINE.anchor[0] + (f[0] - FINE.ref[0]) * 0.6, FINE.anchor[1] + (f[1] - FINE.ref[1]) * 0.6]; } }
+  else if (FINE.mode === 'magic' && gz) p = gz;
+  if (p) { p = [clampX(p[0]), clampY(p[1])]; FINE.star = p; FINE.hist.push([now, p[0], p[1]]); while (FINE.hist.length && now - FINE.hist[0][0] > 3000) FINE.hist.shift();
+    st.style.display = 'block'; st.style.left = p[0] + 'px'; st.style.top = p[1] + 'px'; } else st.style.display = 'none';
+}
+const starAt = t => { let best = null; for (const h of FINE.hist) if (!best || Math.abs(h[0] - t) < Math.abs(best[0] - t)) best = h; return best ? [best[1], best[2]] : null; };
+async function fineTest() {
+  const g = $('fine'); g.innerHTML = ''; for (let i = 0; i < 40; i++) g.appendChild(document.createElement('div'));
+  document.body.classList.add('fine');
+  const cells = [...Array(40).keys()].sort(() => Math.random() - 0.5).slice(0, 8);      // the SAME 8 boxes in every mode, new order each mode
+  const modes = [['finger', 'FINGER ONLY', 'Point with your finger. Wink to click.'],
+                 ['magic', 'EYES + FINGER', 'Look at the box, fix it with your finger. Wink to click.'],
+                 ['eyes', 'EYES ONLY', 'Eyes only. Hand down. Wink to click.']];
+  const out = {};
+  for (const [mode, title, voice] of modes) {
+    g.style.display = 'none'; say(title, 'wink, or blink twice, to click'); speak(voice); await sleep(3500); say('');
+    Object.assign(FINE, {mode, ema: null, anchor: null, ref: null, eyeAt: null, eyeAway: 0, still: [], hist: [], jumps: 0}); try { HL.hand(mode !== 'eyes'); } catch (e) {}
+    g.style.display = 'grid'; const t0Temp = tempC(), res = [];
+    for (const i of [...cells].sort(() => Math.random() - 0.5)) { const box = g.children[i]; box.className = 'lit'; beep(700, 0.08, 0.15); const litAt = performance.now();
+      const r = await new Promise(done => { const to = setTimeout(() => { onWink = null; done({mode, cell: i, skip: true}); }, 12000);
+        onWink = (ax, ay, hist, t0) => { const p = mode === 'eyes' ? [ax, ay] : (starAt((t0 || performance.now()) - 100) || [ax, ay]);
+          const q = box.getBoundingClientRect(), cx = (q.left + q.right) / 2, cy = (q.top + q.bottom) / 2;
+          const inside = [...g.children].findIndex(b => { const r = b.getBoundingClientRect(); return p[0] >= r.left - 4 && p[0] <= r.right + 4 && p[1] >= r.top - 4 && p[1] <= r.bottom + 4; });
+          const dist = b => { const r = b.getBoundingClientRect(); return Math.hypot(p[0] - (r.left + r.right) / 2, p[1] - (r.top + r.bottom) / 2); };
+          const snap = [...g.children].reduce((bi, b, k, a) => dist(b) < dist(a[bi]) ? k : bi, 0);
+          clearTimeout(to); onWink = null; done({mode, cell: i, ok: inside === i, okSnap: snap === i, errPx: Math.round(Math.hypot(p[0] - cx, p[1] - cy)), ms: Math.round(performance.now() - litAt), hand: !!HAND}); }; });
+      log('fine_try', r); res.push(r); box.className = r.ok ? 'hit' : 'miss'; if (r.ok) beep(1320, 0.12); else beep(300, 0.2);
+      await sleep(600); box.className = ''; }
+    const ok = res.filter(r => r.ok).length, done = res.filter(r => !r.skip), md = a => a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : null;
+    out[mode] = {ok, snap: res.filter(r => r.okSnap).length, skip: res.length - done.length, msMed: md(done.map(r => r.ms)), errMed: md(done.map(r => r.errPx)), jumps: FINE.jumps, tempFrom: t0Temp, tempTo: tempC()};
+    log('fine_mode', {mode, ...out[mode]}); }
+  FINE.mode = null; try { HL.hand(false); } catch (e) {} g.style.display = 'none'; $('star').style.display = 'none'; document.body.classList.remove('fine');
+  const line = (k, n) => `${n}: <b>${out[k].ok} of 8</b> · ${(out[k].msMed / 1000).toFixed(1)} s`;
+  $('res-text').innerHTML = `${line('finger', 'Finger')}<br>${line('magic', 'Eyes + finger')}<br>${line('eyes', 'Eyes')}<br><span style="font-size:20px;opacity:.7">phone ${out.finger.tempFrom}° → ${out.eyes.tempTo}°</span>`;
+  $('result').style.display = 'flex'; speak(`Done. Finger ${out.finger.ok}, eyes and finger ${out.magic.ok}, eyes ${out.eyes.ok}, of 8.`); beep(990, 0.2);
+}
 const lastHow = {db: 0, sq: 0};
 async function rounds() { lastHow.db = 0; lastHow.sq = 0;
   const w = await winkTest(); const t = await tiltTest(); onWink = onTilt = null;
@@ -339,6 +410,12 @@ $('go').onclick = async () => {
   log('start', {screen: [innerWidth, innerHeight], memory: mem.samples.length});
   $('start').style.display = 'none'; await sleep(2500); await waitFace();
   await dots(); await straight(); await rounds();
+};
+$('go2').onclick = async () => {
+  if (!ready) { $('load').textContent = 'still loading, tap again in a moment'; return; }
+  beep(880, 0.05, 0.01); HL.start(); log('start', {screen: [innerWidth, innerHeight], memory: mem.samples.length, test: 'fine'});
+  $('start').style.display = 'none'; await sleep(2500); await waitFace();
+  await dots(); await straight(); await fineTest();
 };
 $('again').onclick = () => { $('result').style.display = 'none'; rounds(); };
 $('recal').onclick = async () => { $('result').style.display = 'none'; await dots(); await rounds(); };

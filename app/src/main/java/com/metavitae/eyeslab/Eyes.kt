@@ -14,6 +14,7 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.atan2
@@ -26,6 +27,9 @@ import kotlin.math.hypot
  */
 class Eyes(ctx: Context, private val log: (String) -> Unit) {
     private val face: FaceLandmarker
+    // build 11: the finger too (same hand model file as Handloft, copied; Handloft itself untouched)
+    private val hand: HandLandmarker
+    var handOn = false
     private val env = OrtEnvironment.getEnvironment()
     private val gaze: OrtSession
     val engineNote: String
@@ -49,6 +53,10 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         var faceNote = "GPU"
         face = try { FaceLandmarker.createFromOptions(ctx, opts(Delegate.GPU)) }
                catch (e: Exception) { faceNote = "CPU"; FaceLandmarker.createFromOptions(ctx, opts(Delegate.CPU)) }
+        fun hopts(d: Delegate) = HandLandmarker.HandLandmarkerOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").setDelegate(d).build())
+            .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.5f).build()
+        hand = try { HandLandmarker.createFromOptions(ctx, hopts(Delegate.GPU)) } catch (e: Exception) { faceNote += ", hand CPU"; HandLandmarker.createFromOptions(ctx, hopts(Delegate.CPU)) }
 
         // the eye engine keeps its numbers in a second file next to it, so both are copied out of the APK once
         val dir = File(ctx.filesDir, "eyegaze").apply { mkdirs() }
@@ -112,7 +120,14 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         val t0 = SystemClock.elapsedRealtime()
         val res = face.detectForVideo(BitmapImageBuilder(img).build(), ts)
         val tFace = SystemClock.elapsedRealtime() - t0
-        val lm = res.faceLandmarks().firstOrNull() ?: return """{"ok":false,"msFace":$tFace}"""
+        // build 11: the index fingertip (only while a finger test runs), x not mirrored here
+        var handJson = "null"; var tHand = 0L
+        if (handOn) { val h0 = SystemClock.elapsedRealtime()
+            val hr = try { hand.detectForVideo(BitmapImageBuilder(img).build(), ts) } catch (e: Exception) { null }
+            tHand = SystemClock.elapsedRealtime() - h0
+            hr?.landmarks()?.firstOrNull()?.let { h -> val sz = hypot(h[9].x() - h[0].x(), (h[9].y() - h[0].y()) * img.height / img.width.toFloat())
+                handJson = """{"x":${h[8].x()},"y":${h[8].y()},"size":$sz}""" } }
+        val lm = res.faceLandmarks().firstOrNull() ?: return """{"ok":false,"msFace":$tFace,"hand":$handJson,"msHand":$tHand}"""
         val W = img.width.toFloat(); val H = img.height.toFloat()
         fun x(i: Int): Float = lm[i].x() * W
         fun y(i: Int): Float = lm[i].y() * H
@@ -132,7 +147,7 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         return """{"ok":true,"eR":$eR,"eL":$eL,"bL":${bs["eyeBlinkLeft"] ?: 0f},"bR":${bs["eyeBlinkRight"] ?: 0f},""" +
             """"openR":${lid(159, 145, 33, 133)},"openL":${lid(386, 374, 362, 263)},"roll":$roll,""" +
             """"hx":${mat?.get(8) ?: 0f},"hy":${mat?.get(9) ?: 0f},"cx":${(lm[33].x() + lm[263].x()) / 2},"cy":${(lm[33].y() + lm[263].y()) / 2},""" +
-            """"span":$span,"msFace":$tFace,"msEyes":$tEyes}"""
+            """"span":$span,"msFace":$tFace,"msEyes":$tEyes,"hand":$handJson,"msHand":$tHand}"""
     }
 
     /** 8 pairs of eye pictures (right + left from the same moment), exactly as the engine sees them, one pair every 4 s */
@@ -147,5 +162,5 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         try { File(d, "pair-$saved-$which.png").outputStream().use { g.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (e: Exception) {}
     }
 
-    fun close() { face.close(); gaze.close() }
+    fun close() { face.close(); hand.close(); gaze.close() }
 }
