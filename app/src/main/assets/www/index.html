@@ -30,6 +30,7 @@ button.alt{background:transparent;color:var(--navy);border:2px solid var(--navy)
 #grid div.lit{background:var(--orange);color:var(--paper);border-color:var(--orange)}
 #grid div.hit{background:var(--ok);color:#fff}
 #grid div.miss{background:var(--bad);color:#fff}
+#grid div.aim{border-color:var(--navy)}
 #scroller{position:fixed;inset:44px 12px 40px;display:none;flex-direction:column;gap:12px;z-index:5}
 #list{flex:1.3;overflow:hidden;border-radius:22px;background:var(--paper);border:3px solid rgba(28,42,74,.15)}
 #list div{height:64px;border-bottom:1px solid rgba(28,42,74,.1);display:flex;align-items:center;padding:0 22px;font-size:24px}
@@ -43,7 +44,7 @@ button.alt{background:transparent;color:var(--navy);border:2px solid var(--navy)
 <body>
 <div id="start">
   <h1>EYES LAB</h1>
-  <p>1 · Follow the dot with your eyes.<br>2 · Look at the orange box with both eyes, then wink.<br>3 · Tilt your head when the voice says.</p>
+  <p>1 · Follow the dot with your eyes.<br>2 · Look at the orange box, then wink or blink twice.<br>3 · Tilt your head when the voice says.</p>
   <p id="mem" style="font-size:16px;opacity:.7"></p>
   <button id="go">START</button>
   <p id="load" style="font-size:15px;opacity:.6">loading the eye engine…</p>
@@ -93,7 +94,7 @@ function saveMem() {
   try { HL.saveMem(body); } catch (e) {} try { localStorage.setItem('hl-eyes-mem', body); } catch (e) {}
   $('h-mem').textContent = 'learned ' + mem.samples.length;
 }
-function remember(f, x, y, src) { mem.samples.push({f: f.map(v => +v.toFixed(5)), x: +(x / innerWidth).toFixed(4), y: +(y / innerHeight).toFixed(4), src, run: RUN}); }
+function remember(f, x, y, src, sp) { const o = {f: f.map(v => +v.toFixed(5)), x: +(x / innerWidth).toFixed(4), y: +(y / innerHeight).toFixed(4), src, run: RUN}; if (sp) o.sp = +sp.toFixed(4); mem.samples.push(o); }
 
 // ---------- per-frame reading (pushed in from the phone side) ----------
 const F = {ok: false};
@@ -132,13 +133,49 @@ function learn() {      // looks from this sitting count 3x (phone and face plac
   aimFull = {x: fit(Fu, S.map(s => s.x), ws, 0.03), y: fit(Fu, S.map(s => s.y), ws, 0.03)};
   const here = S.filter(s => s.run === RUN);
   const err = (m, fe) => here.length ? Math.round(Math.sqrt(here.reduce((a, s) => a + ((m.x(fe(s)) - s.x) * innerWidth) ** 2 + ((m.y(fe(s)) - s.y) * innerHeight) ** 2, 0) / here.length)) : null;
+  if (GEO.sp0) GEO.m = fitGeo() || GEO.m;
   log('learned', {samples: S.length, thisSitting: here.length, errEyesPx: err(aim, s => s.f.slice(0, 8)), errFullPx: err(aimFull, s => s.f)});
 }
 const predict = (m, fe, f) => [m.x(fe(f)) * innerWidth, m.y(fe(f)) * innerHeight];
+// ---------- build 10: the founder's geometry aim ----------
+// where you look = where your eyes are (head place in the picture) + how far away you are x the eye angle.
+// Distance comes from how wide your face is in the picture (sp0 = your width at this sitting's dots). Fitted from THIS sitting only, so seat/light/distance changes don't carry over.
+const GEO = {sp0: null, m: null};
+const geoF = (f, sp) => { const D = GEO.sp0 / (sp || GEO.sp0); return [D * Math.tan((f[0] + f[2]) / 2), D * Math.tan((f[1] + f[3]) / 2), D * (f[10] - 0.5), D * (f[11] - 0.5)]; };
+let AIM = 'learned';
+function fitGeo(skipDot) {
+  const here = mem.samples.filter(s => s.run === RUN && s.sp && !(skipDot && s.x === skipDot[0] && s.y === skipDot[1])); if (here.length < 20) return null;
+  const ws = here.map(() => 1), X = here.map(s => geoF(s.f, s.sp));
+  return {x: fit(X, here.map(s => s.x), ws, 0.001), y: fit(X, here.map(s => s.y), ws, 0.001)};
+}
+function aimAt(f) {      // f = this picture's facts
+  if (AIM === 'geo' && GEO.m) { const g = geoF(featFull(f), f.span); return [GEO.m.x(g) * innerWidth, GEO.m.y(g) * innerHeight]; }
+  return predict(aim, featEyes, f);
+}
+// after the dots: which aim is better for THIS sitting? each dot is guessed by a model that never saw that dot
+function chooseAim() {
+  const here = mem.samples.filter(s => s.run === RUN && s.src === 'dot' && s.sp); if (here.length < 30) return;
+  GEO.sp0 = [...here.map(s => s.sp)].sort((a, b) => a - b)[Math.floor(here.length / 2)];
+  const dots = [...new Set(here.map(s => s.x + ',' + s.y))].map(k => k.split(',').map(Number));
+  const med = a => [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)];
+  let eL = [], eG = [];
+  for (const d of dots) {
+    const test = here.filter(s => s.x === d[0] && s.y === d[1]);
+    const rest = mem.samples.filter(s => !(s.run === RUN && s.x === d[0] && s.y === d[1]));
+    const ws = rest.map(s => s.run === RUN ? 3 : 1), E = rest.map(s => s.f.slice(0, 8));
+    const mL = {x: fit(E, rest.map(s => s.x), ws, 0.01), y: fit(E, rest.map(s => s.y), ws, 0.01)}, mG = fitGeo(d);
+    for (const s of test) {
+      eL.push(Math.hypot((mL.x(s.f.slice(0, 8)) - s.x) * innerWidth, (mL.y(s.f.slice(0, 8)) - s.y) * innerHeight));
+      if (mG) { const g = geoF(s.f, s.sp); eG.push(Math.hypot((mG.x(g) - s.x) * innerWidth, (mG.y(g) - s.y) * innerHeight)); } } }
+  GEO.m = fitGeo();
+  const l = Math.round(med(eL)), g = eG.length ? Math.round(med(eG)) : 9999;
+  AIM = g < l ? 'geo' : 'learned';
+  log('aim_choice', {learnedPx: l, geoPx: g, use: AIM, sp0: +GEO.sp0.toFixed(3)});
+}
 
 // ---------- live pointer + wink + tilt ----------
 let gz = null, gzHist = [], base = null;
-const W = {on: false}, E1 = {on: false}, E2 = {on: false}, T = {roll0: null, thL: null, thR: null, side: 0, since: 0, lastFire: 0};
+const W = {on: false}, B = {on: false, prevEnd: 0}, E1 = {on: false}, E2 = {on: false}, T = {roll0: null, thL: null, thR: null, side: 0, since: 0, lastFire: 0};
 let onWink = null, onTilt = null;
 function ratios() { return base ? [F.openL / base.L, F.openR / base.R] : [1, 1]; }
 function eyesState() {
@@ -147,16 +184,21 @@ function eyesState() {
   const shutL = rl < 0.55 || (F.bL > 0.6 && rl < 0.75), shutR = rr < 0.55 || (F.bR > 0.6 && rr < 0.75);
   const openL = rl > 0.65 && !shutL, openR = rr > 0.65 && !shutR;
   if ((shutL && openR) || (shutR && openL)) return 'wink';
+  // build 10: a wink where the other eye squints too (founder: lids 0.16-0.24 vs 0.39-0.46) - one eye clearly more shut; must last 0.3 s
+  const lo = Math.min(rl, rr), hi = Math.max(rl, rr);
+  if (lo <= 0.35 && hi - lo >= 0.2 && hi >= 0.4) return 'wink2';
   if (shutL && shutR) return 'shut';
   return 'open';
 }
 function onFrame(now) {
   if (!F.ok) return;
   let st = eyesState(); const g = $('gaze');
-  if (aim && st === 'open') { const p = predict(aim, featEyes, F);
+  if (aim && st === 'open') { const p = aimAt(F);
     gz = gz ? [gz[0] + (p[0] - gz[0]) * 0.4, gz[1] + (p[1] - gz[1]) * 0.4] : p;
     g.style.display = 'block'; g.style.left = clampX(gz[0]) + 'px'; g.style.top = clampY(gz[1]) + 'px';
-    const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F), p[0], p[1]]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
+    { const gr = $('grid'); if (gr.style.display === 'grid') { let bi = 0, bd = 1e9; [...gr.children].forEach((b, k) => { const q = b.getBoundingClientRect(), d = Math.hypot(gz[0] - (q.left + q.right) / 2, gz[1] - (q.top + q.bottom) / 2); if (d < bd) { bd = d; bi = k; } });
+        [...gr.children].forEach((b, k) => b.classList.toggle('aim', k === bi)); } }
+    const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F), p[0], p[1], F.span]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
   // build 7: a tilted head makes one eye look smaller to the camera; no wink while tilted more than 6 degrees, or for 0.4 s after
   // build 9: guard 7 degrees (build 8's 4 blocked real winks: the head rests 2-5 degrees while winking), still 1 s after
   if (T.roll0 !== null && Math.abs(F.roll - T.roll0) > 7) W.tiltAt = now;
@@ -173,22 +215,33 @@ function onFrame(now) {
     else if (E1.on) { E1.on = false;
       log('one_eye', {dur: Math.round(now - E1.t0), minL: +E1.minL.toFixed(2), minR: +E1.minR.toFixed(2), blink: +E1.maxB.toFixed(2), wink: E1.wink, blocked: !!tiltBlock,
         x: E1.x === null ? null : Math.round(E1.x), y: E1.y === null ? null : Math.round(E1.y), roll: E1.roll === null ? null : +E1.roll.toFixed(1)}); } }
+  const need = st === 'wink2' ? 300 : 150; if (st === 'wink2') { st = 'wink'; W.sq = true; } else if (st === 'wink' && !W.on) W.sq = false;
   if (st === 'wink' && tiltBlock && !W.on) { if (!W.blockLogged) { W.blockLogged = true; log('wink_tilt_blocked', {roll: +(F.roll - T.roll0).toFixed(1)}); } st = 'open'; }
   if (!tiltBlock) W.blockLogged = false;
   g.classList.toggle('wink', st === 'wink');
+  // build 10: DOUBLE BLINK = click (founder's way round the squint): two short closings of both eyes, the second starting within 0.7 s of the first ending
+  if (st === 'shut') { if (!B.on) { B.on = true; B.t0 = now; if (!B.prevEnd || now - B.prevEnd > 700) B.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 900); } }
+  else if (B.on) { B.on = false; const d = now - B.t0;
+    if (d >= 60 && d <= 450) { if (B.prevEnd && B.t0 - B.prevEnd <= 700 && B.hist && B.hist.length && !tiltBlock && !W.on) {
+        const md = a => { const q = [...a].sort((x, y) => x - y); return q[Math.floor(q.length / 2)]; };
+        const ax = md(B.hist.map(h => h[6] ?? h[1])), ay = md(B.hist.map(h => h[7] ?? h[2]));
+        beep(1175, 0.1); log('wink', {n: B.hist.length, x: Math.round(ax), y: Math.round(ay), how: 'double_blink', gap: Math.round(B.t0 - B.prevEnd)});
+        B.prevEnd = 0; if (onWink) lastHow.db++; onWink && onWink(ax, ay, B.hist); }
+      else B.prevEnd = now; }
+    else B.prevEnd = 0; }
   // build 6: aim = middle of the RAW looks from 0.15-0.9 s before the wink (more looks = about half the error, checked on build 5's samples)
   const fireWink = late => { W.fired = true;
     const md = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
     const ax = md(W.hist.map(h => h[6] ?? h[1])), ay = md(W.hist.map(h => h[7] ?? h[2]));
-    beep(1175, 0.1); log('wink', {n: W.hist.length, x: Math.round(ax), y: Math.round(ay), late, dur: Math.round(now - W.t0)});
-    onWink && onWink(ax, ay, W.hist); };
+    beep(1175, 0.1); log('wink', {n: W.hist.length, x: Math.round(ax), y: Math.round(ay), late, dur: Math.round(now - W.t0), squint: !!W.sq, how: 'wink'});
+    if (onWink && W.sq) lastHow.sq++; onWink && onWink(ax, ay, W.hist); };
   if (st === 'wink') { if (!W.on) { W.on = true; W.fired = false; W.t0 = now;
       // build 7: no 80% lid rule (looking down lowers the lids; bottom-row winks were left with 1 look)
       W.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 900); if (!W.hist.length && gzHist.length) W.hist = [gzHist[gzHist.length - 1]]; }
-    if (!W.fired && now - W.t0 >= 150 && W.hist.length) fireWink(false); }
+    if (!W.fired && now - W.t0 >= (W.sq ? 300 : need) && W.hist.length) fireWink(false); }
   else if (W.on) { W.on = false;
     // build 6: at ~6 pictures a second the eye is often open again by the next picture; a wink that lasted long enough still counts
-    if (!W.fired && W.hist.length && now - W.t0 >= 120 && now - W.t0 <= 1500) fireWink(true);
+    if (!W.fired && W.hist.length && now - W.t0 >= (W.sq ? 300 : 120) && now - W.t0 <= 1500) fireWink(true);
     else if (!W.fired) log('wink_dropped', {dur: Math.round(now - W.t0)}); }
   if (T.thL !== null) { const r = F.roll, d = r - T.roll0, side = d > T.thL - T.roll0 ? -1 : d < T.thR - T.roll0 ? 1 : 0;
     if (side !== T.side) { T.side = side; T.since = now; T.lastFire = 0; }
@@ -209,14 +262,14 @@ async function dots() {
   const d = $('dot'); d.style.display = 'block'; const opens = [];
   for (const i of order) { const [x, y] = pts[i]; d.style.left = x + 'px'; d.style.top = y + 'px'; beep(660, 0.08, 0.15);
     await sleep(800); await waitFace(); d.classList.add('collect'); const t0 = performance.now(); let lastT = 0; const mine = [];
-    while (performance.now() - t0 < 2600) { if (F.ok && F.t !== lastT) { lastT = F.t; mine.push({f: featFull(F), o: Math.min(F.openL, F.openR), oL: F.openL, oR: F.openR}); } await sleep(15); }
+    while (performance.now() - t0 < 2600) { if (F.ok && F.t !== lastT) { lastT = F.t; mine.push({f: featFull(F), o: Math.min(F.openL, F.openR), oL: F.openL, oR: F.openR, sp: F.span}); } await sleep(15); }
     d.classList.remove('collect');
     const mid = [...mine].map(s => s.o).sort((a, b) => a - b)[Math.floor(mine.length / 2)];
-    for (const s of mine) if (s.o >= mid * 0.6) { remember(s.f, x, y, 'dot'); if (y < innerHeight * 0.6) opens.push(s); } }
+    for (const s of mine) if (s.o >= mid * 0.6) { remember(s.f, x, y, 'dot', s.sp); if (y < innerHeight * 0.6) opens.push(s); } }
   d.style.display = 'none';
   const md = a => { const s = [...a].sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
   if (opens.length) base = {L: md(opens.map(s => s.oL)), R: md(opens.map(s => s.oR))};
-  learn(); saveMem(); beep(990, 0.15);
+  learn(); chooseAim(); saveMem(); beep(990, 0.15);
 }
 async function straight() {
   say('Head straight'); speak('Head straight.'); await sleep(900); await waitFace();
@@ -229,15 +282,18 @@ async function straight() {
 async function winkTest() {
   const g = $('grid'); g.innerHTML = ''; for (let i = 0; i < 9; i++) { const b = document.createElement('div'); b.textContent = i + 1; g.appendChild(b); }
   g.style.display = 'grid';
-  say('Look at the orange box', 'both eyes open · wink to click'); speak('Look at the orange box with both eyes. Wink to click.'); await sleep(3200); say('');
+  say('Look at the orange box', 'wink, or blink twice, to click'); speak('Look at the orange box. Wink, or blink twice, to click.'); await sleep(3200); say('');
   const order = [...Array(9).keys()].sort(() => Math.random() - 0.5), res = []; let litAt = 0;
   for (const i of order) { const box = g.children[i]; box.className = 'lit'; beep(700, 0.08, 0.15); litAt = performance.now();
     const gl = setInterval(() => { if (gz && eyesState() === 'open' && aimFull) { const e = predict(aimFull, featFull, F); log('gaze', {target: i, x: Math.round(gz[0]), y: Math.round(gz[1]), fx: Math.round(e[0]), fy: Math.round(e[1])}); } }, 200);
     const r = await new Promise(done => { const to = setTimeout(() => { onWink = null; done({target: i, got: null, skip: true}); }, 15000);
-      onWink = (x, y, hist) => { const hit = [...g.children].findIndex(b => { const q = b.getBoundingClientRect(); return x >= q.left && x <= q.right && y >= q.top && y <= q.bottom; });
+      onWink = (x, y, hist) => { const inside = [...g.children].findIndex(b => { const q = b.getBoundingClientRect(); return x >= q.left && x <= q.right && y >= q.top && y <= q.bottom; });
+        // build 10: SNAP - the click goes to the nearest box, not only the one the aim is inside
+        const dist = b => { const q = b.getBoundingClientRect(); return Math.hypot(x - (q.left + q.right) / 2, y - (q.top + q.bottom) / 2); };
+        const hit = [...g.children].reduce((bi, b, k, a) => dist(b) < dist(a[bi]) ? k : bi, 0);
         const q = box.getBoundingClientRect(), cx = (q.left + q.right) / 2, cy = (q.top + q.bottom) / 2;
-        for (const h of hist) if (h[0] > litAt + 400) remember(h[5], cx, cy, 'wink');     // you were looking at the lit box: that's the right answer, learn it
-        clearTimeout(to); onWink = null; done({target: i, got: hit, ok: hit === i, errPx: Math.round(Math.hypot(x - cx, y - cy))}); }; });
+        for (const h of hist) if (h[0] > litAt + 400) remember(h[5], cx, cy, 'wink', h[8]);     // you were looking at the lit box: that's the right answer, learn it
+        clearTimeout(to); onWink = null; done({target: i, got: hit, ok: hit === i, inside, okNoSnap: inside === i, errPx: Math.round(Math.hypot(x - cx, y - cy))}); }; });
     clearInterval(gl); log('wink_try', r); res.push(r);
     box.className = r.ok ? 'hit' : 'miss'; if (r.ok) beep(1320, 0.12); else beep(300, 0.2);
     learn(); await sleep(700); box.className = ''; }
@@ -266,12 +322,13 @@ async function tiltTest() {
     (want === 'list' ? list : strip).classList.remove('focus'); say(''); await sleep(1500); }
   sc.style.display = 'none'; return res;
 }
-async function rounds() {
+const lastHow = {db: 0, sq: 0};
+async function rounds() { lastHow.db = 0; lastHow.sq = 0;
   const w = await winkTest(); const t = await tiltTest(); onWink = onTilt = null;
   const wOk = w.filter(r => r.ok).length, tOk = t.filter(r => r.ok).length;
   const tDir = t.filter(r => !r.skip && r.gotDir === r.dir).length, tOn = t.filter(r => !r.skip && r.gotOn === r.want).length;
-  log('summary', {wink: `${wOk}/9`, tilt: `${tOk}/6`, tiltRightDir: tDir, tiltRightPlace: tOn, learned: mem.samples.length});
-  $('res-text').innerHTML = `Wink: <b>${wOk} of 9</b> boxes<br>Tilt: <b>${tOk} of 6</b><br><span style="font-size:20px;opacity:.7">right way ${tDir}/6 · right place ${tOn}/6<br>learned from ${mem.samples.length} looks</span>`;
+  log('summary', {winkNoSnap: `${w.filter(r => r.okNoSnap).length}/9`, byDoubleBlink: lastHow.db, bySquint: lastHow.sq, aim: AIM, wink: `${wOk}/9`, tilt: `${tOk}/6`, tiltRightDir: tDir, tiltRightPlace: tOn, learned: mem.samples.length});
+  $('res-text').innerHTML = `Click: <b>${wOk} of 9</b> boxes<br>Tilt: <b>${tOk} of 6</b><br><span style="font-size:20px;opacity:.7">right way ${tDir}/6 · right place ${tOn}/6<br>learned from ${mem.samples.length} looks</span>`;
   $('result').style.display = 'flex'; speak(`Done. Wink ${wOk} of 9. Tilt ${tOk} of 6.`); beep(990, 0.2);
 }
 await loadMem();
