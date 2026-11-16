@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Eyes Lab</title>
+<style>
+@font-face{font-family:Jost;src:url(jost.ttf)}
+:root{--cream:#f3ead8;--paper:#fbf6ec;--navy:#1c2a4a;--ink:#2b3550;--orange:#e8743b;--sky:#7fa7c9;--ok:#3f8f5a;--bad:#c0483b}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--cream);color:var(--navy);font-family:Jost,system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none}
+#hud{position:fixed;left:0;right:0;bottom:0;padding:6px 10px;font-size:13px;letter-spacing:.04em;color:var(--ink);background:rgba(251,246,236,.9);display:flex;gap:12px;flex-wrap:wrap;z-index:20}
+#cam{position:fixed;right:8px;bottom:34px;width:84px;height:112px;object-fit:cover;border-radius:10px;transform:scaleX(-1);border:2px solid var(--navy);z-index:20;opacity:.85}
+#eyeR,#eyeL{position:fixed;bottom:34px;width:80px;height:48px;border-radius:8px;border:2px solid var(--navy);z-index:20;background:#000}
+#eyeR{left:8px}#eyeL{left:94px}
+#say{position:fixed;left:0;right:0;top:38%;text-align:center;font-size:34px;font-weight:500;padding:0 16px;z-index:15;pointer-events:none;letter-spacing:.02em}
+#say small{display:block;font-size:20px;opacity:.7;margin-top:6px}
+#gaze{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:4px solid var(--orange);box-shadow:0 0 0 3px rgba(232,116,59,.25);z-index:30;pointer-events:none;display:none}
+#gaze.wink{border-color:var(--navy);background:rgba(28,42,74,.15)}
+#dot{position:fixed;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:var(--orange);z-index:25;display:none;transition:left .5s ease,top .5s ease}
+#dot::after{content:"";position:absolute;inset:12px;border-radius:50%;background:var(--navy)}
+#dot.collect{animation:pulse .5s ease-in-out infinite alternate}
+@keyframes pulse{to{transform:scale(.7)}}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:24px;text-align:center;z-index:40;background:var(--cream)}
+#start h1{font-size:38px;letter-spacing:.18em;font-weight:500}
+#start p{font-size:19px;line-height:1.45;max-width:420px}
+button{font-family:inherit;font-size:24px;letter-spacing:.12em;padding:16px 34px;border-radius:40px;border:none;background:var(--navy);color:var(--paper)}
+button.alt{background:transparent;color:var(--navy);border:2px solid var(--navy)}
+#grid{position:fixed;inset:44px 12px 40px;display:none;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:12px;z-index:5}
+#grid div{border-radius:22px;background:var(--paper);border:3px solid rgba(28,42,74,.15);display:flex;align-items:center;justify-content:center;font-size:30px;color:rgba(28,42,74,.35);transition:background .15s}
+#grid div.lit{background:var(--orange);color:var(--paper);border-color:var(--orange)}
+#grid div.hit{background:var(--ok);color:#fff}
+#grid div.miss{background:var(--bad);color:#fff}
+#scroller{position:fixed;inset:44px 12px 40px;display:none;flex-direction:column;gap:12px;z-index:5}
+#list{flex:1.3;overflow:hidden;border-radius:22px;background:var(--paper);border:3px solid rgba(28,42,74,.15)}
+#list div{height:64px;border-bottom:1px solid rgba(28,42,74,.1);display:flex;align-items:center;padding:0 22px;font-size:24px}
+#strip{flex:1;overflow:hidden;border-radius:22px;background:var(--paper);border:3px solid rgba(28,42,74,.15);display:flex;gap:12px;padding:12px;white-space:nowrap}
+#strip div{flex:0 0 150px;border-radius:16px;background:var(--sky);color:var(--paper);display:flex;align-items:center;justify-content:center;font-size:40px}
+.focus{border-color:var(--orange)!important}
+#result{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;z-index:40;background:var(--cream)}
+#result .big{font-size:30px;line-height:1.5}
+#result .row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+</style></head>
+<body>
+<div id="start">
+  <h1>EYES LAB</h1>
+  <p>1 · Follow the dot with your eyes.<br>2 · Look at the orange box with both eyes, then wink.<br>3 · Tilt your head when the voice says.</p>
+  <p id="mem" style="font-size:16px;opacity:.7"></p>
+  <button id="go">START</button>
+  <p id="load" style="font-size:15px;opacity:.6">loading the eye engine…</p>
+</div>
+<div id="grid"></div>
+<div id="scroller"><div id="list"></div><div id="strip"></div></div>
+<div id="say"></div>
+<div id="dot"></div>
+<div id="gaze"></div>
+<div id="hud"><span id="h-fps">–</span><span id="h-face">no face</span><span id="h-ms"></span><span id="h-mem"></span></div>
+<div id="result"><div class="big" id="res-text"></div><div class="row"><button id="again">AGAIN</button><button class="alt" id="recal">DOTS + AGAIN</button></div></div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const RUN = Date.now().toString(36);
+
+// ---------- log ----------
+let q = [];
+function log(type, o = {}) { q.push(JSON.stringify({t: Math.round(performance.now()), run: RUN, page: 'eyes', type, ...o})); }
+setInterval(() => { if (!q.length) return; const body = q.join('\n'); q = []; try { HL.log(body); } catch (e) {} }, 1000);
+
+// ---------- sound + voice ----------
+let ac;
+function beep(f = 880, d = 0.12, v = 0.25) { try { ac ||= new AudioContext(); const o = ac.createOscillator(), g = ac.createGain();
+  o.frequency.value = f; g.gain.setValueAtTime(v, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + d);
+  o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + d); } catch (e) {} }
+function speak(t) { try { HL.speak(t); } catch (e) {} }
+function say(big, small = '') { $('say').innerHTML = big + (small ? `<small>${small}</small>` : ''); }
+
+// ---------- engines run natively (Eyes.kt); the page only gets one line of facts per camera picture ----------
+let ready = false;
+window.onNative = m => { log('native', {m}); if (m === 'ready') { ready = true; $('load').textContent = 'ready'; } else $('load').textContent = m; };
+
+// ---------- learning memory ----------
+// every look we know the answer to (a dot, or the lit box you winked at) is kept; the aim is re-learned from all of them
+let mem = {samples: []};
+const MAXS = 6000;
+async function loadMem() {
+  try { const t = HL.loadMem(); if (t) mem = JSON.parse(t); } catch (e) {}
+  if (!mem.samples?.length) try { const l = localStorage.getItem('hl-eyes-mem'); if (l) mem = JSON.parse(l); } catch (e) {}
+  mem.samples ||= [];
+}
+function saveMem() {
+  if (mem.samples.length > MAXS) mem.samples.splice(0, mem.samples.length - MAXS);
+  const body = JSON.stringify(mem);
+  try { HL.saveMem(body); } catch (e) {} try { localStorage.setItem('hl-eyes-mem', body); } catch (e) {}
+  $('h-mem').textContent = 'learned ' + mem.samples.length;
+}
+function remember(f, x, y, src) { mem.samples.push({f: f.map(v => +v.toFixed(5)), x: +(x / innerWidth).toFixed(4), y: +(y / innerHeight).toFixed(4), src, run: RUN}); }
+
+// ---------- per-frame reading (pushed in from the phone side) ----------
+const F = {ok: false};
+let frames = 0, fpsT = performance.now(), fps = 0, msEye = 0, msFace = 0;
+window.onEyes = d => {
+  const now = performance.now();
+  if (d.ok) { Object.assign(F, d); F.ok = true; F.t = now; msEye = d.msEyes; msFace = d.msFace; } else F.ok = false;
+  frames++; onFrame(now);
+  if (now - fpsT > 1000) { fps = frames * 1000 / (now - fpsT); frames = 0; fpsT = now; hud(); log('tick', {fps: +fps.toFixed(1), msFace, msEyes: msEye, face: F.ok, span: F.ok ? +F.span.toFixed(3) : null, err: d.err}); }
+};
+function hud() { $('h-fps').textContent = fps.toFixed(0) + ' fps'; $('h-face').textContent = F.ok ? 'face ' + (F.span * 100).toFixed(0) + '%' : 'no face'; $('h-ms').textContent = 'face ' + msFace + ' ms · eyes ' + msEye + ' ms'; }
+
+// ---------- the aim: learned from memory ----------
+const featEyes = f => [f.eR.yaw, f.eR.pitch, f.eL.yaw, f.eL.pitch, f.eR.dx, f.eR.dy, f.eL.dx, f.eL.dy];
+const featFull = f => [...featEyes(f), f.hx, f.hy, f.cx, f.cy];
+function fit(rows, ys, ws, lam) {
+  const n = rows.length, k = rows[0].length, sw = ws.reduce((a, b) => a + b, 0), mu = Array(k).fill(0), sd = Array(k).fill(0);
+  rows.forEach((r, t) => r.forEach((v, j) => mu[j] += v * ws[t] / sw));
+  rows.forEach((r, t) => r.forEach((v, j) => sd[j] += ws[t] * (v - mu[j]) ** 2 / sw));
+  for (let j = 0; j < k; j++) sd[j] = Math.sqrt(sd[j]) || 1;
+  const X = rows.map(r => [...r.map((v, j) => (v - mu[j]) / sd[j]), 1]), K = k + 1;
+  const A = Array.from({length: K}, (_, i) => Array.from({length: K}, (_, j) => X.reduce((s, x, t) => s + ws[t] * x[i] * x[j], 0) + (i === j && i < k ? lam * sw : 0)));
+  const b = Array.from({length: K}, (_, i) => X.reduce((s, x, t) => s + ws[t] * x[i] * ys[t], 0));
+  for (let c = 0; c < K; c++) { let p = c; for (let r = c + 1; r < K; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+    for (let r = 0; r < K; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let j = c; j < K; j++) A[r][j] -= f * A[c][j]; b[r] -= f * b[c]; } }
+  const w = b.map((v, i) => v / A[i][i]);
+  return r => r.reduce((s, v, j) => s + (v - mu[j]) / sd[j] * w[j], w[k]);
+}
+let aim = null, aimFull = null;
+function learn() {      // looks from this sitting count 3x (phone and face placement change between sittings)
+  const S = mem.samples; if (S.length < 30) return;
+  const ws = S.map(s => s.run === RUN ? 3 : 1);
+  const E = S.map(s => s.f.slice(0, 8)), Fu = S.map(s => s.f);
+  aim = {x: fit(E, S.map(s => s.x), ws, 0.01), y: fit(E, S.map(s => s.y), ws, 0.01)};
+  aimFull = {x: fit(Fu, S.map(s => s.x), ws, 0.03), y: fit(Fu, S.map(s => s.y), ws, 0.03)};
+  const here = S.filter(s => s.run === RUN);
+  const err = (m, fe) => here.length ? Math.round(Math.sqrt(here.reduce((a, s) => a + ((m.x(fe(s)) - s.x) * innerWidth) ** 2 + ((m.y(fe(s)) - s.y) * innerHeight) ** 2, 0) / here.length)) : null;
+  log('learned', {samples: S.length, thisSitting: here.length, errEyesPx: err(aim, s => s.f.slice(0, 8)), errFullPx: err(aimFull, s => s.f)});
+}
+const predict = (m, fe, f) => [m.x(fe(f)) * innerWidth, m.y(fe(f)) * innerHeight];
+
+// ---------- live pointer + wink + tilt ----------
+let gz = null, gzHist = [], base = null;
+const W = {on: false}, T = {roll0: null, thL: null, thR: null, side: 0, since: 0, lastFire: 0};
+let onWink = null, onTilt = null;
+function ratios() { return base ? [F.openL / base.L, F.openR / base.R] : [1, 1]; }
+function eyesState() {
+  if (!F.ok) return 'none';
+  const [rl, rr] = ratios();
+  const shutL = rl < 0.55 || (F.bL > 0.6 && rl < 0.75), shutR = rr < 0.55 || (F.bR > 0.6 && rr < 0.75);
+  const openL = rl > 0.65 && !shutL, openR = rr > 0.65 && !shutR;
+  if ((shutL && openR) || (shutR && openL)) return 'wink';
+  if (shutL && shutR) return 'shut';
+  return 'open';
+}
+function onFrame(now) {
+  if (!F.ok) return;
+  const st = eyesState(), g = $('gaze');
+  if (aim && st === 'open') { const p = predict(aim, featEyes, F);
+    gz = gz ? [gz[0] + (p[0] - gz[0]) * 0.6, gz[1] + (p[1] - gz[1]) * 0.6] : p;
+    g.style.display = 'block'; g.style.left = clampX(gz[0]) + 'px'; g.style.top = clampY(gz[1]) + 'px';
+    const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F)]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
+  g.classList.toggle('wink', st === 'wink');
+  if (st === 'wink') { if (!W.on) { W.on = true; W.fired = false; W.t0 = now;
+      W.hist = gzHist.filter(h => now - h[0] > 150 && now - h[0] < 700 && h[3] > 0.8); if (!W.hist.length && gzHist.length) W.hist = [gzHist[gzHist.length - 1]]; }
+    if (!W.fired && now - W.t0 >= 150 && W.hist.length) { W.fired = true;
+      const md = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+      const ax = md(W.hist.map(h => h[1])), ay = md(W.hist.map(h => h[2]));
+      beep(1175, 0.1); log('wink', {n: W.hist.length, x: Math.round(ax), y: Math.round(ay)});
+      onWink && onWink(ax, ay, W.hist); } }
+  else if (W.on) { W.on = false; if (!W.fired) log('wink_dropped', {dur: Math.round(now - W.t0)}); }
+  if (T.thL !== null) { const r = F.roll, d = r - T.roll0, side = d > T.thL - T.roll0 ? -1 : d < T.thR - T.roll0 ? 1 : 0;
+    if (side !== T.side) { T.side = side; T.since = now; T.lastFire = 0; }
+    if (side && now - T.since > 350 && now - T.lastFire > 1200 && gz) { T.lastFire = now;
+      const pre = gzHist.filter(h => now - h[0] > 450 && now - h[0] < 1000), md = v => [...v].sort((p, q) => p - q)[Math.floor(v.length / 2)];
+      const before = pre.length ? [0, md(pre.map(h => h[1])), md(pre.map(h => h[2]))] : [0, gz[0], gz[1]];   // where you looked just before the head started to tilt const dir = side < 0 ? 'left' : 'right';
+      log('tilt', {dir, x: Math.round(before[1]), y: Math.round(before[2]), roll: +d.toFixed(1)}); onTilt && onTilt(dir, before[1], before[2]); } }
+}
+const clampX = x => Math.max(10, Math.min(innerWidth - 10, x)), clampY = y => Math.max(10, Math.min(innerHeight - 10, y));
+
+// ---------- 1: dots (teaches the memory) ----------
+async function waitFace() { while (!F.ok) { say('Face the phone'); await sleep(200); } say(''); }
+async function dots() {
+  say('Follow the dot', 'with your eyes'); speak('Follow the dot with your eyes.'); await sleep(2600); say('');
+  const pts = []; for (const y of [0.1, 0.37, 0.63, 0.9]) for (const x of [0.12, 0.5, 0.88]) pts.push([x * innerWidth, y * innerHeight]);
+  const order = [4, 0, 1, 2, 5, 8, 11, 10, 9, 6, 3, 7];
+  const d = $('dot'); d.style.display = 'block'; const opens = [];
+  for (const i of order) { const [x, y] = pts[i]; d.style.left = x + 'px'; d.style.top = y + 'px'; beep(660, 0.08, 0.15);
+    await sleep(800); await waitFace(); d.classList.add('collect'); const t0 = performance.now(); let lastT = 0; const mine = [];
+    while (performance.now() - t0 < 1800) { if (F.ok && F.t !== lastT) { lastT = F.t; mine.push({f: featFull(F), o: Math.min(F.openL, F.openR), oL: F.openL, oR: F.openR}); } await sleep(15); }
+    d.classList.remove('collect');
+    const mid = [...mine].map(s => s.o).sort((a, b) => a - b)[Math.floor(mine.length / 2)];
+    for (const s of mine) if (s.o >= mid * 0.6) { remember(s.f, x, y, 'dot'); if (y < innerHeight * 0.6) opens.push(s); } }
+  d.style.display = 'none';
+  const md = a => { const s = [...a].sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
+  if (opens.length) base = {L: md(opens.map(s => s.oL)), R: md(opens.map(s => s.oR))};
+  learn(); saveMem(); beep(990, 0.15);
+}
+async function straight() {
+  say('Head straight'); speak('Head straight.'); await sleep(900); await waitFace();
+  const a = [], t0 = performance.now(); while (performance.now() - t0 < 1200) { if (F.ok) a.push(F.roll); await sleep(30); }
+  const r0 = [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)];
+  T.roll0 = r0; T.thL = r0 + 10; T.thR = r0 - 10; T.side = 0; say('');
+  if (!base && F.ok) base = {L: F.openL, R: F.openR};
+}
+// ---------- 2: wink at the lit box (each one also teaches the memory) ----------
+async function winkTest() {
+  const g = $('grid'); g.innerHTML = ''; for (let i = 0; i < 9; i++) { const b = document.createElement('div'); b.textContent = i + 1; g.appendChild(b); }
+  g.style.display = 'grid';
+  say('Look at the orange box', 'both eyes open · wink to click'); speak('Look at the orange box with both eyes. Wink to click.'); await sleep(3200); say('');
+  const order = [...Array(9).keys()].sort(() => Math.random() - 0.5), res = []; let litAt = 0;
+  for (const i of order) { const box = g.children[i]; box.className = 'lit'; beep(700, 0.08, 0.15); litAt = performance.now();
+    const gl = setInterval(() => { if (gz && eyesState() === 'open' && aimFull) { const e = predict(aimFull, featFull, F); log('gaze', {target: i, x: Math.round(gz[0]), y: Math.round(gz[1]), fx: Math.round(e[0]), fy: Math.round(e[1])}); } }, 200);
+    const r = await new Promise(done => { const to = setTimeout(() => { onWink = null; done({target: i, got: null, skip: true}); }, 15000);
+      onWink = (x, y, hist) => { const hit = [...g.children].findIndex(b => { const q = b.getBoundingClientRect(); return x >= q.left && x <= q.right && y >= q.top && y <= q.bottom; });
+        const q = box.getBoundingClientRect(), cx = (q.left + q.right) / 2, cy = (q.top + q.bottom) / 2;
+        for (const h of hist) if (h[0] > litAt + 400) remember(h[5], cx, cy, 'wink');     // you were looking at the lit box: that's the right answer, learn it
+        clearTimeout(to); onWink = null; done({target: i, got: hit, ok: hit === i, errPx: Math.round(Math.hypot(x - cx, y - cy))}); }; });
+    clearInterval(gl); log('wink_try', r); res.push(r);
+    box.className = r.ok ? 'hit' : 'miss'; if (r.ok) beep(1320, 0.12); else beep(300, 0.2);
+    learn(); await sleep(700); box.className = ''; }
+  g.style.display = 'none'; saveMem(); return res;
+}
+// ---------- 3: tilt to scroll ----------
+async function tiltTest() {
+  const list = $('list'), strip = $('strip'), sc = $('scroller');
+  list.innerHTML = Array.from({length: 40}, (_, i) => `<div>Row ${i + 1}</div>`).join('');
+  strip.innerHTML = Array.from({length: 14}, (_, i) => `<div>${String.fromCharCode(65 + i)}</div>`).join('');
+  sc.style.display = 'flex'; let lp = 0, sp = 0;
+  const steps = [['list', 'right', 'LIST · tilt RIGHT', 'Look at the list. Tilt right to go down.'], ['list', 'left', 'LIST · tilt LEFT', 'List. Tilt left to go up.'],
+                 ['strip', 'right', 'STRIP · tilt RIGHT', 'Look at the strip at the bottom. Tilt right.'], ['strip', 'left', 'STRIP · tilt LEFT', 'Strip. Tilt left.'],
+                 ['list', 'right', 'LIST · tilt RIGHT', 'List. Tilt right.'], ['strip', 'right', 'STRIP · tilt RIGHT', 'Strip. Tilt right.']];
+  const res = [];
+  for (const [want, dir, txt, voice] of steps) {
+    (want === 'list' ? list : strip).classList.add('focus'); say(txt); speak(voice);
+    const r = await new Promise(done => { const to = setTimeout(() => { onTilt = null; done({want, dir, skip: true}); }, 15000);
+      onTilt = (d, x, y) => { const sq = strip.getBoundingClientRect(); const on = y >= sq.top - 6 ? 'strip' : 'list';
+        if (on === 'list') { lp = Math.max(0, lp + (d === 'right' ? 3 : -3)); list.scrollTo({top: lp * 64, behavior: 'smooth'}); }
+        else { sp = Math.max(0, sp + (d === 'right' ? 2 : -2)); strip.scrollTo({left: sp * 162, behavior: 'smooth'}); }
+        clearTimeout(to); onTilt = null; done({want, dir, gotOn: on, gotDir: d, ok: on === want && d === dir}); }; });
+    log('tilt_try', r); res.push(r); if (r.ok) beep(1320, 0.12); else beep(300, 0.2);
+    (want === 'list' ? list : strip).classList.remove('focus'); say(''); await sleep(1500); }
+  sc.style.display = 'none'; return res;
+}
+async function rounds() {
+  const w = await winkTest(); const t = await tiltTest(); onWink = onTilt = null;
+  const wOk = w.filter(r => r.ok).length, tOk = t.filter(r => r.ok).length;
+  const tDir = t.filter(r => !r.skip && r.gotDir === r.dir).length, tOn = t.filter(r => !r.skip && r.gotOn === r.want).length;
+  log('summary', {wink: `${wOk}/9`, tilt: `${tOk}/6`, tiltRightDir: tDir, tiltRightPlace: tOn, learned: mem.samples.length});
+  $('res-text').innerHTML = `Wink: <b>${wOk} of 9</b> boxes<br>Tilt: <b>${tOk} of 6</b><br><span style="font-size:20px;opacity:.7">right way ${tDir}/6 · right place ${tOn}/6<br>learned from ${mem.samples.length} looks</span>`;
+  $('result').style.display = 'flex'; speak(`Done. Wink ${wOk} of 9. Tilt ${tOk} of 6.`); beep(990, 0.2);
+}
+await loadMem();
+$('mem').textContent = mem.samples.length ? `Already learned from ${mem.samples.length} looks` : 'First time: nothing learned yet';
+$('go').onclick = async () => {
+  if (!ready) { $('load').textContent = 'still loading, tap again in a moment'; return; }
+  beep(880, 0.05, 0.01); HL.start();
+  log('start', {screen: [innerWidth, innerHeight], memory: mem.samples.length});
+  $('start').style.display = 'none'; await sleep(2500); await waitFace();
+  await dots(); await straight(); await rounds();
+};
+$('again').onclick = () => { $('result').style.display = 'none'; rounds(); };
+$('recal').onclick = async () => { $('result').style.display = 'none'; await dots(); await rounds(); };
+document.addEventListener('visibilitychange', () => log('visible', {v: document.visibilityState}));
+</script>
+</body></html>
