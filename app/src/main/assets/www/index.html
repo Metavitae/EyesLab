@@ -138,7 +138,7 @@ const predict = (m, fe, f) => [m.x(fe(f)) * innerWidth, m.y(fe(f)) * innerHeight
 
 // ---------- live pointer + wink + tilt ----------
 let gz = null, gzHist = [], base = null;
-const W = {on: false}, E1 = {on: false}, T = {roll0: null, thL: null, thR: null, side: 0, since: 0, lastFire: 0};
+const W = {on: false}, E1 = {on: false}, E2 = {on: false}, T = {roll0: null, thL: null, thR: null, side: 0, since: 0, lastFire: 0};
 let onWink = null, onTilt = null;
 function ratios() { return base ? [F.openL / base.L, F.openR / base.R] : [1, 1]; }
 function eyesState() {
@@ -158,11 +158,16 @@ function onFrame(now) {
     g.style.display = 'block'; g.style.left = clampX(gz[0]) + 'px'; g.style.top = clampY(gz[1]) + 'px';
     const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F), p[0], p[1]]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
   // build 7: a tilted head makes one eye look smaller to the camera; no wink while tilted more than 6 degrees, or for 0.4 s after
-  // build 8: wider guard (4 degrees, 1 s after) - build 7 still let 2 winks through around a left tilt
-  if (T.roll0 !== null && Math.abs(F.roll - T.roll0) > 4) W.tiltAt = now;
+  // build 9: guard 7 degrees (build 8's 4 blocked real winks: the head rests 2-5 degrees while winking), still 1 s after
+  if (T.roll0 !== null && Math.abs(F.roll - T.roll0) > 7) W.tiltAt = now;
   const tiltBlock = W.tiltAt && now - W.tiltAt < 1000;
   // build 8: every moment ONE eye goes down (even short or not shut enough to count), logged when it ends: why a wink was not seen
   { const [rl, rr] = ratios(), lo = Math.min(rl, rr), hi = Math.max(rl, rr);
+    // build 9: both eyes down together (blinks, or a wink where the other eye squints too) - logged when it ends
+    if (hi < 0.65) { if (!E2.on) Object.assign(E2, {on: true, t0: now, minL: rl, minR: rr, x: gz ? gz[0] : null, y: gz ? gz[1] : null});
+      E2.minL = Math.min(E2.minL, rl); E2.minR = Math.min(E2.minR, rr); }
+    else if (E2.on) { E2.on = false;
+      log('both_eyes', {dur: Math.round(now - E2.t0), minL: +E2.minL.toFixed(2), minR: +E2.minR.toFixed(2), x: E2.x === null ? null : Math.round(E2.x), y: E2.y === null ? null : Math.round(E2.y)}); }
     if (lo < 0.65 && hi > 0.65) { if (!E1.on) Object.assign(E1, {on: true, t0: now, minL: rl, minR: rr, maxB: 0, wink: false, x: gz ? gz[0] : null, y: gz ? gz[1] : null, roll: T.roll0 !== null ? F.roll - T.roll0 : null});
       E1.minL = Math.min(E1.minL, rl); E1.minR = Math.min(E1.minR, rr); E1.maxB = Math.max(E1.maxB, F.bL, F.bR); if (st === 'wink') E1.wink = true; }
     else if (E1.on) { E1.on = false;
@@ -249,6 +254,8 @@ async function tiltTest() {
                  ['list', 'right', 'LIST · tilt RIGHT', 'List. Tilt right.'], ['strip', 'right', 'STRIP · tilt RIGHT', 'Strip. Tilt right.']];
   const res = [];
   for (const [want, dir, txt, voice] of steps) {
+    // build 9: listen only once the head is back to straight (a tilt still held from the last step counted for this one)
+    if (T.side !== 0) { say('Head straight'); const w0 = performance.now(); while ((T.side !== 0 || performance.now() - T.since < 300) && performance.now() - w0 < 8000) await sleep(30); say(''); }
     (want === 'list' ? list : strip).classList.add('focus'); say(txt); speak(voice);
     const r = await new Promise(done => { const to = setTimeout(() => { onTilt = null; done({want, dir, skip: true}); }, 15000);
       onTilt = (d, x, y) => { const sq = strip.getBoundingClientRect(); const on = y >= sq.top - 6 ? 'strip' : 'list';
