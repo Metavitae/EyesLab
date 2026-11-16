@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,7 +22,10 @@ jobs:
           gradle-version: "8.7"
       - name: Build APK
         run: gradle assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: eyeslab-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+      # the account's artifact storage is shared and full, so each APK goes out as a release on this private repo
+      - name: Publish APK as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk EyesLab-${{ github.run_number }}.apk
+          gh release create build-${{ github.run_number }} EyesLab-${{ github.run_number }}.apk --title "Eyes Lab build ${{ github.run_number }}" --notes "${{ github.sha }}" --target ${{ github.sha }}
