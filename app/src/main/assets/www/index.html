@@ -213,7 +213,8 @@ function onFrame(now) {
     const r = ratios(); gzHist.push([now, gz[0], gz[1], Math.min(r[0], r[1]), featEyes(F), featFull(F), p[0], p[1], F.span]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); }
   // build 7: a tilted head makes one eye look smaller to the camera; no wink while tilted more than 6 degrees, or for 0.4 s after
   // build 9: guard 7 degrees (build 8's 4 blocked real winks: the head rests 2-5 degrees while winking), still 1 s after
-  if (T.roll0 !== null && Math.abs(F.roll - T.roll0) > 7) W.tiltAt = now;
+  // build 12: in the small-boxes test tilting does nothing, so the guard is 16 degrees there (build 11 blocked winks at a 13 degree lean)
+  if (T.roll0 !== null && Math.abs(F.roll - T.roll0) > (FINE.mode ? 16 : 7)) W.tiltAt = now;
   const tiltBlock = W.tiltAt && now - W.tiltAt < 1000;
   // build 8: every moment ONE eye goes down (even short or not shut enough to count), logged when it ends: why a wink was not seen
   { const [rl, rr] = ratios(), lo = Math.min(rl, rr), hi = Math.max(rl, rr);
@@ -296,7 +297,7 @@ async function winkTest() {
   g.style.display = 'grid';
   say('Look at the orange box', 'wink, or blink twice, to click'); speak('Look at the orange box. Wink, or blink twice, to click.'); await sleep(3200); say('');
   const order = [...Array(9).keys()].sort(() => Math.random() - 0.5), res = []; let litAt = 0;
-  for (const i of order) { const box = g.children[i]; box.className = 'lit'; beep(700, 0.08, 0.15); litAt = performance.now();
+  for (const i of order) { const box = g.children[i]; box.className = 'lit'; FINE.jumped = false; beep(700, 0.08, 0.15); litAt = performance.now();
     const gl = setInterval(() => { if (gz && eyesState() === 'open' && aimFull) { const e = predict(aimFull, featFull, F); log('gaze', {target: i, x: Math.round(gz[0]), y: Math.round(gz[1]), fx: Math.round(e[0]), fy: Math.round(e[1])}); } }, 200);
     const r = await new Promise(done => { const to = setTimeout(() => { onWink = null; done({target: i, got: null, skip: true}); }, 15000);
       onWink = (x, y, hist) => { const inside = [...g.children].findIndex(b => { const q = b.getBoundingClientRect(); return x >= q.left && x <= q.right && y >= q.top && y <= q.bottom; });
@@ -354,8 +355,10 @@ function fineFrame(now) {
       const moved = FINE.still.length ? Math.max(...FINE.still.map(q => Math.hypot(q[1] - f[0], q[2] - f[1]))) : 0;
       if (gz && (!FINE.anchor || !FINE.eyeAt)) { FINE.anchor = [...gz]; FINE.ref = [...f]; FINE.eyeAt = [...gz]; }
       // the eyes moved far (not the finger): jump the star there, the finger keeps fine control from here
-      if (gz && FINE.eyeAt && Math.hypot(gz[0] - FINE.eyeAt[0], gz[1] - FINE.eyeAt[1]) > 150) { if (!FINE.eyeAway) FINE.eyeAway = now;
-        if (now - FINE.eyeAway > 350 && moved < 30) { FINE.anchor = [...gz]; FINE.ref = [...f]; FINE.eyeAt = [...gz]; FINE.eyeAway = 0; FINE.jumps++; } }
+      // build 12: ONE jump per box, and only when the star is far (>150 px) from where the eyes are (build 11 jumped 16 times in 8 boxes, pulling the star off while the finger aimed)
+      const far = gz && FINE.star && Math.hypot(gz[0] - FINE.star[0], gz[1] - FINE.star[1]) > 150;
+      if (far && !FINE.jumped) { if (!FINE.eyeAway) FINE.eyeAway = now;
+        if (now - FINE.eyeAway > 350 && moved < 30) { FINE.anchor = [...gz]; FINE.ref = [...f]; FINE.eyeAt = [...gz]; FINE.eyeAway = 0; FINE.jumps++; FINE.jumped = true; } }
       else FINE.eyeAway = 0;
       if (FINE.anchor) p = [FINE.anchor[0] + (f[0] - FINE.ref[0]) * 0.6, FINE.anchor[1] + (f[1] - FINE.ref[1]) * 0.6]; } }
   else if (FINE.mode === 'magic' && gz) p = gz;
@@ -375,7 +378,7 @@ async function fineTest() {
     g.style.display = 'none'; say(title, 'wink, or blink twice, to click'); speak(voice); await sleep(3500); say('');
     Object.assign(FINE, {mode, ema: null, anchor: null, ref: null, eyeAt: null, eyeAway: 0, still: [], hist: [], jumps: 0}); try { HL.hand(mode !== 'eyes'); } catch (e) {}
     g.style.display = 'grid'; const t0Temp = tempC(), res = [];
-    for (const i of [...cells].sort(() => Math.random() - 0.5)) { const box = g.children[i]; box.className = 'lit'; beep(700, 0.08, 0.15); const litAt = performance.now();
+    for (const i of [...cells].sort(() => Math.random() - 0.5)) { const box = g.children[i]; box.className = 'lit'; FINE.jumped = false; beep(700, 0.08, 0.15); const litAt = performance.now();
       const r = await new Promise(done => { const to = setTimeout(() => { onWink = null; done({mode, cell: i, skip: true}); }, 12000);
         onWink = (ax, ay, hist, t0) => { const p = mode === 'eyes' ? [ax, ay] : (starAt((t0 || performance.now()) - 100) || [ax, ay]);
           const q = box.getBoundingClientRect(), cx = (q.left + q.right) / 2, cy = (q.top + q.bottom) / 2;
