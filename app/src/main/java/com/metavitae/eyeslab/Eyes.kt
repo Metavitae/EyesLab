@@ -30,6 +30,7 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
     // build 11: the finger too (same hand model file as Handloft, copied; Handloft itself untouched)
     private val hand: HandLandmarker
     var handOn = false
+    var gazeOn = true
     private val env = OrtEnvironment.getEnvironment()
     private val gaze: OrtSession
     val engineNote: String
@@ -126,7 +127,11 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
             val hr = try { hand.detectForVideo(BitmapImageBuilder(img).build(), ts) } catch (e: Exception) { null }
             tHand = SystemClock.elapsedRealtime() - h0
             hr?.landmarks()?.firstOrNull()?.let { h -> val sz = hypot(h[9].x() - h[0].x(), (h[9].y() - h[0].y()) * img.height / img.width.toFloat())
-                handJson = """{"x":${h[8].x()},"y":${h[8].y()},"size":$sz}""" } }
+                // build 14: which fingers are straight, Handloft's rule copied read-only (tip-to-wrist / knuckle-to-wrist > 1.35); PEACE = victory = click
+                fun dd(a: Int, b: Int) = hypot(h[a].x() - h[b].x(), h[a].y() - h[b].y()).let { xy -> kotlin.math.sqrt(xy * xy + (h[a].z() - h[b].z()).let { it * it }) }
+                val ext = listOf(5 to 8, 9 to 12, 13 to 16, 17 to 20).map { (k, t) -> dd(0, t) / maxOf(1e-6f, dd(0, k)) > 1.35f }
+                val sign = when { ext[0] && ext[1] && !ext[2] && !ext[3] -> "PEACE"; ext[0] && !ext[1] && !ext[2] && !ext[3] -> "POINT"; else -> "OTHER" }
+                handJson = """{"x":${h[8].x()},"y":${h[8].y()},"size":$sz,"sign":"$sign"}""" } }
         val lm = res.faceLandmarks().firstOrNull() ?: return """{"ok":false,"msFace":$tFace,"hand":$handJson,"msHand":$tHand}"""
         val W = img.width.toFloat(); val H = img.height.toFloat()
         fun x(i: Int): Float = lm[i].x() * W
@@ -134,8 +139,8 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         val t1 = SystemClock.elapsedRealtime()
         turn++
         val pair = savePairDue()     // build 6: now and then both eyes from the SAME picture, both saved, so the two cuts can be compared
-        if (pair || turn % 2 == 0 || lastR.isEmpty()) { lastR = readEye(img, x(33), y(33), x(133), y(133), false); if (pair) save("R") }     // person's right eye
-        if (pair || turn % 2 == 1 || lastL.isEmpty()) { lastL = readEye(img, x(362), y(362), x(263), y(263), true); if (pair) save("L") }   // person's left eye, mirrored like the training pictures
+        if (gazeOn && (pair || turn % 2 == 0 || lastR.isEmpty())) { lastR = readEye(img, x(33), y(33), x(133), y(133), false); if (pair) save("R") }     // person's right eye
+        if (gazeOn && (pair || turn % 2 == 1 || lastL.isEmpty())) { lastL = readEye(img, x(362), y(362), x(263), y(263), true); if (pair) save("L") }   // person's left eye, mirrored like the training pictures
         val eR = lastR; val eL = lastL
         val tEyes = SystemClock.elapsedRealtime() - t1
         val bs = HashMap<String, Float>()

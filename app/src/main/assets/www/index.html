@@ -48,6 +48,10 @@ button.alt{background:transparent;color:var(--navy);border:2px solid var(--navy)
 #star::before,#star::after{content:"";position:absolute;left:11px;top:0;width:4px;height:26px;border-radius:2px;background:var(--navy)}
 #star::after{transform:rotate(90deg)}
 body.fine #gaze{display:none!important}
+#big{position:fixed;inset:44px 12px 40px;display:none;grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(3,1fr);gap:12px;z-index:5}
+#big div{border-radius:18px;background:var(--paper);border:2px solid rgba(28,42,74,.12)}
+#big div.lit{background:var(--orange);border-color:var(--orange)}
+#big div.hit{background:var(--ok)}#big div.miss{background:var(--bad)}
 </style></head>
 <body>
 <div id="start">
@@ -56,10 +60,12 @@ body.fine #gaze{display:none!important}
   <p id="mem" style="font-size:16px;opacity:.7"></p>
   <button id="go">START</button>
   <button class="alt" id="go2">SMALL BOXES · FINGER + EYES</button>
+  <button class="alt" id="go3">BIG AREAS + FINGER</button>
   <p id="load" style="font-size:15px;opacity:.6">loading the eye engine…</p>
 </div>
 <div id="grid"></div>
 <div id="fine"></div>
+<div id="big"></div>
 <div id="star"></div>
 <div id="scroller"><div id="list"></div><div id="strip"></div></div>
 <div id="say"></div>
@@ -349,16 +355,35 @@ async function tiltTest() {
 // eyes + finger ("MAGIC pointing"): the eyes make the big jump, the finger does the last bit, a wink clicks.
 const FINE = {mode: null, star: null, hist: [], ema: null, anchor: null, ref: null, eyeAt: null, eyeAway: 0, still: []};
 const tempC = () => { try { return +(+HL.temp()).toFixed(1); } catch (e) { return null; } };
+// build 14 (founder: the finger felt worse than in Handloft): Handloft's One Euro smoothing copied (minCutoff 0.35, beta 3, more smoothing when far)
+class OneEuro { constructor(mc = 0.35, beta = 3, dc = 1) { Object.assign(this, {mc, beta, dc, t: -1, prev: 0, dPrev: 0}); }
+  a(c, dt) { const tau = 1 / (2 * Math.PI * c); return 1 / (1 + tau / dt); }
+  filter(v, t, gain = 1) { if (this.t < 0) { this.prev = v; this.dPrev = 0; this.t = t; return v; }
+    const dt = Math.max(1, t - this.t) / 1000, d = (v - this.prev) / dt; this.dPrev += this.a(this.dc, dt) * (d - this.dPrev);
+    const g = Math.max(1, gain); this.prev += this.a(this.mc / Math.sqrt(g) + this.beta / g * Math.abs(this.dPrev), dt) * (v - this.prev); this.t = t; return this.prev; }
+  reset() { this.t = -1; } }
+const handF = {x: new OneEuro(), y: new OneEuro(), seen: 0};
 function fingerPx(h) {      // Handloft's mapping: middle of the picture covers the screen, mirrored, more reach when the hand is far
   const gain = Math.min(4, Math.max(1, 0.26 / Math.max(1e-3, h.size)));
-  const x = 0.5 + (h.x - 0.5) * gain / 0.6, y = 0.5 + (h.y - 0.38) * gain / 0.6;
+  const now = performance.now(); if (now - handF.seen > 600) { handF.x.reset(); handF.y.reset(); } handF.seen = now;
+  const hx = handF.x.filter(h.x, now, gain), hy = handF.y.filter(h.y, now, gain);
+  const x = 0.5 + (hx - 0.5) * gain / 0.6, y = 0.5 + (hy - 0.38) * gain / 0.6;
   return [(1 - x) * innerWidth, y * innerHeight];
 }
+// build 14 (founder: "keep the victory sign anyway"): victory held 2 readings = click where the star was just before the second finger rose
+const V = {n: 0, armed: true};
+function victory(now) {
+  if (!FINE.victory || !onWink) { V.n = 0; return; }
+  if (HAND && HAND.sign === 'PEACE') { V.n++;
+    if (V.n >= 2 && V.armed) { V.armed = false; const p = starAt(now - 300) || FINE.star; if (p) { lastHow.v = (lastHow.v || 0) + 1; FINE.how = 'victory'; onWink(p[0], p[1], [], now - 300); } } }
+  else { V.n = 0; V.armed = true; }
+}
 function fineFrame(now) {
+  victory(now);
   const st = $('star'); let p = null;
   if (FINE.mode === 'eyes') p = gz;
   else if (HAND) { let f = fingerPx(HAND);
-    FINE.ema = FINE.ema ? [FINE.ema[0] + (f[0] - FINE.ema[0]) * 0.5, FINE.ema[1] + (f[1] - FINE.ema[1]) * 0.5] : f; f = FINE.ema;
+    // build 14: smoothing now happens in fingerPx (One Euro), the old 50% blend is gone
     if (FINE.mode === 'finger') p = f;
     else {      // magic
       FINE.still.push([now, f[0], f[1]]); while (FINE.still.length && now - FINE.still[0][0] > 300) FINE.still.shift();
@@ -406,6 +431,41 @@ async function fineTest() {
   $('res-text').innerHTML = `${line('finger', 'Finger')}<br>${line('magic', 'Eyes + finger')}<br>${line('eyes', 'Eyes')}<br><span style="font-size:20px;opacity:.7">phone ${out.finger.tempFrom}° → ${out.eyes.tempTo}°</span>`;
   $('result').style.display = 'flex'; speak(`Done. Finger ${out.finger.ok}, eyes and finger ${out.magic.ok}, eyes ${out.eyes.ok}, of 8.`); beep(990, 0.2);
 }
+// ---------- build 14: founder's routes 2 + 3 ----------
+// A: eyes pick one of 6 BIG areas (hand down, wink to click). B: small boxes, the finger aims, the eyes only click (wink) - or the victory sign.
+async function bigTest() {
+  const out = {};
+  // part A
+  const b = $('big'); b.innerHTML = ''; for (let i = 0; i < 6; i++) b.appendChild(document.createElement('div'));
+  document.body.classList.add('fine'); say('BIG AREAS · EYES', 'hand down · wink to click'); speak('Eyes only. Hand down. Look at the orange area and wink.'); await sleep(3500); say('');
+  Object.assign(FINE, {mode: 'eyes', victory: false, hist: []}); try { HL.hand(false); } catch (e) {}
+  b.style.display = 'grid'; let res = [];
+  const order = [...Array(6).keys(), ...[...Array(6).keys()].sort(() => Math.random() - 0.5).slice(0, 2)].sort(() => Math.random() - 0.5);
+  for (const i of order) { const box = b.children[i]; box.className = 'lit'; beep(700, 0.08, 0.15); const litAt = performance.now();
+    const r = await new Promise(done => { const to = setTimeout(() => { onWink = null; done({part: 'big', cell: i, skip: true}); }, 12000);
+      onWink = (ax, ay) => { const inside = [...b.children].findIndex(q => { const r = q.getBoundingClientRect(); return ax >= r.left - 6 && ax <= r.right + 6 && ay >= r.top - 6 && ay <= r.bottom + 6; });
+        clearTimeout(to); onWink = null; done({part: 'big', cell: i, got: inside, ok: inside === i, x: Math.round(ax), y: Math.round(ay), ms: Math.round(performance.now() - litAt), aim: AIM}); }; });
+    log('big_try', r); res.push(r); box.className = r.ok ? 'hit' : 'miss'; if (r.ok) beep(1320, 0.12); else beep(300, 0.2); await sleep(700); box.className = ''; }
+  b.style.display = 'none';
+  out.big = {ok: res.filter(r => r.ok).length, n: res.length, skip: res.filter(r => r.skip).length}; log('big_part', out.big);
+  // part B
+  const g = $('fine'); g.innerHTML = ''; for (let i = 0; i < 40; i++) g.appendChild(document.createElement('div'));
+  say('SMALL BOXES · FINGER', 'wink or victory sign to click'); speak('Now point with your finger. Wink, or make the victory sign, to click.'); await sleep(3500); say('');
+  Object.assign(FINE, {mode: 'finger', victory: true, ema: null, hist: [], star: null}); try { HL.hand(true); HL.gaze(false); } catch (e) {}
+  g.style.display = 'grid'; res = [];
+  for (const i of [...Array(40).keys()].sort(() => Math.random() - 0.5).slice(0, 8)) { const box = g.children[i]; box.className = 'lit'; beep(700, 0.08, 0.15); const litAt = performance.now(); FINE.how = 'wink';
+    const r = await new Promise(done => { const to = setTimeout(() => { onWink = null; done({part: 'small', cell: i, skip: true}); }, 12000);
+      onWink = (ax, ay, hist, t0) => { const how = FINE.how; FINE.how = 'wink'; const p = how === 'victory' ? [ax, ay] : (starAt((t0 || performance.now()) - 100) || [ax, ay]);
+        const q = box.getBoundingClientRect(), cx = (q.left + q.right) / 2, cy = (q.top + q.bottom) / 2;
+        const inside = [...g.children].findIndex(c => { const r = c.getBoundingClientRect(); return p[0] >= r.left - 4 && p[0] <= r.right + 4 && p[1] >= r.top - 4 && p[1] <= r.bottom + 4; });
+        clearTimeout(to); onWink = null; done({part: 'small', cell: i, how, ok: inside === i, errPx: Math.round(Math.hypot(p[0] - cx, p[1] - cy)), ms: Math.round(performance.now() - litAt), hand: !!HAND}); }; });
+    log('small_try', r); res.push(r); box.className = r.ok ? 'hit' : 'miss'; if (r.ok) beep(1320, 0.12); else beep(300, 0.2); await sleep(600); box.className = ''; }
+  out.small = {ok: res.filter(r => r.ok).length, n: res.length, skip: res.filter(r => r.skip).length, byWink: res.filter(r => r.how === 'wink').length, byVictory: res.filter(r => r.how === 'victory').length, temp: tempC()};
+  log('small_part', out.small);
+  FINE.mode = null; FINE.victory = false; try { HL.hand(false); HL.gaze(true); } catch (e) {} g.style.display = 'none'; $('star').style.display = 'none'; document.body.classList.remove('fine');
+  $('res-text').innerHTML = `Big areas, eyes: <b>${out.big.ok} of ${out.big.n}</b><br>Small boxes, finger: <b>${out.small.ok} of ${out.small.n}</b><br><span style="font-size:20px;opacity:.7">clicks: wink ${out.small.byWink} · victory ${out.small.byVictory}</span>`;
+  $('result').style.display = 'flex'; speak(`Done. Big areas ${out.big.ok} of ${out.big.n}. Small boxes ${out.small.ok} of ${out.small.n}.`); beep(990, 0.2);
+}
 const lastHow = {db: 0, sq: 0};
 async function rounds() { lastHow.db = 0; lastHow.sq = 0;
   const w = await winkTest(); const t = await tiltTest(); onWink = onTilt = null;
@@ -429,6 +489,12 @@ $('go2').onclick = async () => {
   beep(880, 0.05, 0.01); HL.start(); log('start', {screen: [innerWidth, innerHeight], memory: mem.samples.length, test: 'fine'});
   $('start').style.display = 'none'; await sleep(2500); await waitFace();
   await dots(); await straight(); await fineTest();
+};
+$('go3').onclick = async () => {
+  if (!ready) { $('load').textContent = 'still loading, tap again in a moment'; return; }
+  beep(880, 0.05, 0.01); HL.start(); log('start', {screen: [innerWidth, innerHeight], memory: mem.samples.length, test: 'big'});
+  $('start').style.display = 'none'; await sleep(2500); await waitFace();
+  await dots(); await straight(); await bigTest();
 };
 $('again').onclick = () => { $('result').style.display = 'none'; rounds(); };
 $('recal').onclick = async () => { $('result').style.display = 'none'; await dots(); await rounds(); };

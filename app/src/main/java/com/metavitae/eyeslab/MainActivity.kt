@@ -105,6 +105,8 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun loadMem(): String = File(files, "mem.json").let { if (it.exists()) it.readText() else "" }
         @JavascriptInterface fun saveMem(json: String) { val t = File(files, "mem.json.tmp"); t.writeText(json); t.renameTo(File(files, "mem.json")) }
         @JavascriptInterface fun hand(on: Boolean) { eyes?.handOn = on }
+        /** build 14: the eye-angle model off while the finger aims (winks come from the face reader), so the hand is read about twice as often */
+        @JavascriptInterface fun gaze(on: Boolean) { eyes?.gazeOn = on }
         /** battery temperature in °C (build 11: heat while hand + eyes run together) */
         @JavascriptInterface fun temp(): Float = (registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
         @JavascriptInterface fun speak(text: String) { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "s") }
