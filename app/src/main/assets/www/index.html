@@ -158,11 +158,21 @@ let AIM = 'learned';
 function fitGeo(skipDot) {
   const here = mem.samples.filter(s => s.run === RUN && s.sp && !(skipDot && s.x === skipDot[0] && s.y === skipDot[1])); if (here.length < 20) return null;
   const ws = here.map(() => 1), X = here.map(s => geoF(s.f, s.sp));
+  // build 13: remember what range of head place / distance / eye angle the dots covered. Build 12 flew to y = 46,134 px when the
+  // head moved after dots where it never moved: the fit had never seen a head move, so it is trusted only inside what it saw.
+  if (!skipDot) { GEO.lo = X[0].map((_, k) => Math.min(...X.map(r => r[k]))); GEO.hi = X[0].map((_, k) => Math.max(...X.map(r => r[k]))); }
   return {x: fit(X, here.map(s => s.x), ws, 0.001), y: fit(X, here.map(s => s.y), ws, 0.001)};
 }
+// inside the dots' range, plus a quarter of that range (and a small floor) on each side
+const geoInside = g => GEO.lo && g.every((v, k) => { const pad = Math.max(0.25 * (GEO.hi[k] - GEO.lo[k]), 0.01); return v >= GEO.lo[k] - pad && v <= GEO.hi[k] + pad; });
+const onScreen = p => [Math.min(Math.max(p[0], 0), innerWidth), Math.min(Math.max(p[1], 0), innerHeight)];
+let geoOut = 0, geoOutLogged = 0;
 function aimAt(f) {      // f = this picture's facts
-  if (AIM === 'geo' && GEO.m) { const g = geoF(featFull(f), f.span); return [GEO.m.x(g) * innerWidth, GEO.m.y(g) * innerHeight]; }
-  return predict(aim, featEyes, f);
+  if (AIM === 'geo' && GEO.m) { const g = geoF(featFull(f), f.span);
+    if (geoInside(g)) return onScreen([GEO.m.x(g) * innerWidth, GEO.m.y(g) * innerHeight]);
+    // build 13: head is outside what the dots covered -> use the learned aim (build 11: always stayed on screen)
+    geoOut++; const now = performance.now(); if (now - geoOutLogged > 2000) { geoOutLogged = now; log('geo_fallback', {n: geoOut, g: g.map(v => +v.toFixed(3)), lo: GEO.lo.map(v => +v.toFixed(3)), hi: GEO.hi.map(v => +v.toFixed(3))}); } }
+  return onScreen(predict(aim, featEyes, f));
 }
 // after the dots: which aim is better for THIS sitting? each dot is guessed by a model that never saw that dot
 function chooseAim() {
