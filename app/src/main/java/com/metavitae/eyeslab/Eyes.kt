@@ -149,7 +149,7 @@ class Eyes(ctx: Context, private val log: (String) -> Unit) {
         fun lid(u: Int, d: Int, a: Int, b: Int) = hypot(x(u) - x(d), y(u) - y(d)) / hypot(x(a) - x(b), y(a) - y(b))
         val roll = Math.toDegrees(atan2((y(263) - y(33)).toDouble(), (x(263) - x(33)).toDouble()))
         val span = hypot(lm[263].x() - lm[33].x(), (lm[263].y() - lm[33].y()) * H / W)
-        return """{"ok":true,"eR":$eR,"eL":$eL,"bL":${bs["eyeBlinkLeft"] ?: 0f},"bR":${bs["eyeBlinkRight"] ?: 0f},""" +
+        return """{"ok":true,"eR":${eR.ifEmpty { "null" }},"eL":${eL.ifEmpty { "null" }},"bL":${bs["eyeBlinkLeft"] ?: 0f},"bR":${bs["eyeBlinkRight"] ?: 0f},""" +
             """"openR":${lid(159, 145, 33, 133)},"openL":${lid(386, 374, 362, 263)},"roll":$roll,""" +
             """"hx":${mat?.get(8) ?: 0f},"hy":${mat?.get(9) ?: 0f},"cx":${(lm[33].x() + lm[263].x()) / 2},"cy":${(lm[33].y() + lm[263].y()) / 2},""" +
             """"span":$span,"msFace":$tFace,"msEyes":$tEyes,"hand":$handJson,"msHand":$tHand}"""

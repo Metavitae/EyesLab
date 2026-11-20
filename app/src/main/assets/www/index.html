@@ -60,7 +60,7 @@ body.fine #gaze{display:none!important}
   <p id="mem" style="font-size:16px;opacity:.7"></p>
   <button id="go">START</button>
   <button class="alt" id="go2">SMALL BOXES · FINGER + EYES</button>
-  <button class="alt" id="go3">BIG AREAS + FINGER</button>
+  <button class="alt" id="go4">FINGER + WINK + TILT</button>
   <p id="load" style="font-size:15px;opacity:.6">loading the eye engine…</p>
 </div>
 <div id="grid"></div>
@@ -205,6 +205,7 @@ function chooseAim() {
 let gz = null, gzHist = [], base = null;
 const W = {on: false}, B = {on: false, prevEnd: 0}, E1 = {on: false}, E2 = {on: false}, T = {roll0: null, thL: null, thR: null, side: 0, since: 0, lastFire: 0};
 let onWink = null, onTilt = null;
+let NOEYES = false;
 function ratios() { return base ? [F.openL / base.L, F.openR / base.R] : [1, 1]; }
 function eyesState() {
   if (!F.ok) return 'none';
@@ -221,7 +222,9 @@ function eyesState() {
 function onFrame(now) {
   if (!F.ok) return;
   let st = eyesState(); const g = $('gaze');
-  if (aim && st === 'open') { const p = aimAt(F);
+  // build 15 (founder Nov 20: eye pointing dropped): no eye model; the "look point" is just the finger's star, so winks and tilts work as before
+  if (NOEYES) { if (st === 'open' && FINE.star) { gz = [...FINE.star]; gzHist.push([now, gz[0], gz[1], Math.min(...ratios()), null, null, gz[0], gz[1], F.span]); while (gzHist.length && now - gzHist[0][0] > 3000) gzHist.shift(); } }
+  else if (aim && st === 'open') { const p = aimAt(F);
     gz = gz ? [gz[0] + (p[0] - gz[0]) * 0.4, gz[1] + (p[1] - gz[1]) * 0.4] : p;
     g.style.display = 'block'; g.style.left = clampX(gz[0]) + 'px'; g.style.top = clampY(gz[1]) + 'px';
     { const gr = $('grid'); if (gr.style.display === 'grid') { let bi = 0, bd = 1e9; [...gr.children].forEach((b, k) => { const q = b.getBoundingClientRect(), d = Math.hypot(gz[0] - (q.left + q.right) / 2, gz[1] - (q.top + q.bottom) / 2); if (d < bd) { bd = d; bi = k; } });
@@ -375,7 +378,10 @@ const V = {n: 0, armed: true};
 function victory(now) {
   if (!FINE.victory || !onWink) { V.n = 0; return; }
   if (HAND && HAND.sign === 'PEACE') { V.n++;
-    if (V.n >= 2 && V.armed) { V.armed = false; const p = starAt(now - 300) || FINE.star; if (p) { lastHow.v = (lastHow.v || 0) + 1; FINE.how = 'victory'; onWink(p[0], p[1], [], now - 300); } } }
+    // build 15: only when the star has been steady (<25 px) for 0.3 s - build 14 fired once while the hand was still arriving (546 px off)
+    const rec = FINE.hist.filter(h => now - h[0] < 300), steady = rec.length >= 2 && Math.max(...rec.map(h => Math.hypot(h[1] - rec[0][1], h[2] - rec[0][2]))) < 25;
+    if (!steady && V.n >= 2) log('victory_unsteady', {});
+    if (V.n >= 2 && V.armed && steady) { V.armed = false; const p = starAt(now - 300) || FINE.star; if (p) { lastHow.v = (lastHow.v || 0) + 1; FINE.how = 'victory'; onWink(p[0], p[1], [], now - 300); } } }
   else { V.n = 0; V.armed = true; }
 }
 function fineFrame(now) {
@@ -466,6 +472,41 @@ async function bigTest() {
   $('res-text').innerHTML = `Big areas, eyes: <b>${out.big.ok} of ${out.big.n}</b><br>Small boxes, finger: <b>${out.small.ok} of ${out.small.n}</b><br><span style="font-size:20px;opacity:.7">clicks: wink ${out.small.byWink} · victory ${out.small.byVictory}</span>`;
   $('result').style.display = 'flex'; speak(`Done. Big areas ${out.big.ok} of ${out.big.n}. Small boxes ${out.small.ok} of ${out.small.n}.`); beep(990, 0.2);
 }
+// ---------- build 15: FINGER + WINK + TILT, no eye model at all ----------
+async function fwtTest() {
+  const out = {}, g = $('fine'); g.innerHTML = ''; for (let i = 0; i < 40; i++) g.appendChild(document.createElement('div'));
+  document.body.classList.add('fine');
+  say('SMALL BOXES · FINGER', 'wink or victory sign to click'); speak('Point with your finger. Wink, or make the victory sign, to click.'); await sleep(3500); say('');
+  Object.assign(FINE, {mode: 'finger', victory: true, ema: null, hist: [], star: null});
+  g.style.display = 'grid'; let res = []; const fps0 = [];
+  const fpsT = setInterval(() => fps0.push(fps), 1000);
+  for (const i of [...Array(40).keys()].sort(() => Math.random() - 0.5).slice(0, 8)) { const box = g.children[i]; box.className = 'lit'; beep(700, 0.08, 0.15); const litAt = performance.now(); FINE.how = 'wink';
+    const r = await new Promise(done => { const to = setTimeout(() => { onWink = null; done({part: 'small', cell: i, skip: true}); }, 12000);
+      onWink = (ax, ay, hist, t0) => { const how = FINE.how; FINE.how = 'wink'; const p = how === 'victory' ? [ax, ay] : (starAt((t0 || performance.now()) - 100) || [ax, ay]);
+        const q = box.getBoundingClientRect(), cx = (q.left + q.right) / 2, cy = (q.top + q.bottom) / 2;
+        const inside = [...g.children].findIndex(c => { const r = c.getBoundingClientRect(); return p[0] >= r.left - 4 && p[0] <= r.right + 4 && p[1] >= r.top - 4 && p[1] <= r.bottom + 4; });
+        clearTimeout(to); onWink = null; done({part: 'small', cell: i, how, ok: inside === i, errPx: Math.round(Math.hypot(p[0] - cx, p[1] - cy)), ms: Math.round(performance.now() - litAt), hand: !!HAND}); }; });
+    log('small_try', r); res.push(r); box.className = r.ok ? 'hit' : 'miss'; if (r.ok) beep(1320, 0.12); else beep(300, 0.2); await sleep(600); box.className = ''; }
+  clearInterval(fpsT); const med = a => a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : null;
+  out.small = {ok: res.filter(r => r.ok).length, n: res.length, skip: res.filter(r => r.skip).length, byWink: res.filter(r => r.how === 'wink').length, byVictory: res.filter(r => r.how === 'victory').length, readingsPerS: +(med(fps0) || 0).toFixed(1), temp: tempC()};
+  log('small_part', out.small); g.style.display = 'none';
+  FINE.mode = null; try { HL.hand(false); } catch (e) {} $('star').style.display = 'none'; if (!gz) gz = [innerWidth / 2, innerHeight / 2];
+  // part B: tilt scrolls a list (hand down), 6 tries in a random order of directions
+  const list = $('list'), strip = $('strip'), sc = $('scroller'); strip.style.display = 'none';
+  list.innerHTML = Array.from({length: 60}, (_, i) => `<div>Row ${i + 1}</div>`).join(''); sc.style.display = 'flex'; let lp = 20; list.scrollTo({top: lp * 64});
+  FINE.victory = false; res = [];
+  for (const dir of ['right', 'left', 'right', 'left', 'right', 'left'].sort(() => Math.random() - 0.5)) {
+    if (T.side !== 0) { say('Head straight'); const w0 = performance.now(); while ((T.side !== 0 || performance.now() - T.since < 300) && performance.now() - w0 < 8000) await sleep(30); say(''); }
+    say(dir === 'right' ? 'Tilt RIGHT · down' : 'Tilt LEFT · up'); speak(dir === 'right' ? 'Tilt right.' : 'Tilt left.');
+    const r = await new Promise(done => { const to = setTimeout(() => { onTilt = null; done({dir, skip: true}); }, 8000);
+      onTilt = d => { lp = Math.max(0, lp + (d === 'right' ? 3 : -3)); list.scrollTo({top: lp * 64, behavior: 'smooth'}); clearTimeout(to); onTilt = null; done({dir, got: d, ok: d === dir}); }; });
+    log('tilt_try', r); res.push(r); if (r.ok) beep(1320, 0.12); else beep(300, 0.2); say(''); await sleep(1500); }
+  sc.style.display = 'none'; strip.style.display = '';
+  out.tilt = {ok: res.filter(r => r.ok).length, n: res.length, skip: res.filter(r => r.skip).length}; log('tilt_part', out.tilt);
+  NOEYES = false; try { HL.gaze(true); } catch (e) {} document.body.classList.remove('fine');
+  $('res-text').innerHTML = `Small boxes, finger: <b>${out.small.ok} of 8</b><br>Tilt scroll: <b>${out.tilt.ok} of 6</b><br><span style="font-size:20px;opacity:.7">clicks: wink ${out.small.byWink} · victory ${out.small.byVictory} · ${out.small.readingsPerS} readings/s</span>`;
+  $('result').style.display = 'flex'; speak(`Done. Boxes ${out.small.ok} of 8. Tilt ${out.tilt.ok} of 6.`); beep(990, 0.2);
+}
 const lastHow = {db: 0, sq: 0};
 async function rounds() { lastHow.db = 0; lastHow.sq = 0;
   const w = await winkTest(); const t = await tiltTest(); onWink = onTilt = null;
@@ -490,11 +531,12 @@ $('go2').onclick = async () => {
   $('start').style.display = 'none'; await sleep(2500); await waitFace();
   await dots(); await straight(); await fineTest();
 };
-$('go3').onclick = async () => {
+$('go4').onclick = async () => {
   if (!ready) { $('load').textContent = 'still loading, tap again in a moment'; return; }
-  beep(880, 0.05, 0.01); HL.start(); log('start', {screen: [innerWidth, innerHeight], memory: mem.samples.length, test: 'big'});
+  NOEYES = true; try { HL.gaze(false); HL.hand(true); } catch (e) {}
+  beep(880, 0.05, 0.01); HL.start(); log('start', {screen: [innerWidth, innerHeight], test: 'finger-wink-tilt', noEyes: true});
   $('start').style.display = 'none'; await sleep(2500); await waitFace();
-  await dots(); await straight(); await bigTest();
+  await straight(); await fwtTest();
 };
 $('again').onclick = () => { $('result').style.display = 'none'; rounds(); };
 $('recal').onclick = async () => { $('result').style.display = 'none'; await dots(); await rounds(); };
