@@ -503,7 +503,8 @@ async function fwtTest() {
     log('tilt_try', r); res.push(r); if (r.ok) beep(1320, 0.12); else beep(300, 0.2); say(''); await sleep(1500); }
   sc.style.display = 'none'; strip.style.display = '';
   out.tilt = {ok: res.filter(r => r.ok).length, n: res.length, skip: res.filter(r => r.skip).length}; log('tilt_part', out.tilt);
-  NOEYES = false; try { HL.gaze(true); } catch (e) {} document.body.classList.remove('fine');
+  // Nov 22: this used to switch the eye model back ON here, so after the result the dot and winks went haywire. Stay eyes-off and stop the hand too.
+  onWink = onTilt = null; try { HL.gaze(false); HL.hand(false); } catch (e) {} document.body.classList.remove('fine');
   $('res-text').innerHTML = `Small boxes, finger: <b>${out.small.ok} of 8</b><br>Tilt scroll: <b>${out.tilt.ok} of 6</b><br><span style="font-size:20px;opacity:.7">clicks: wink ${out.small.byWink} · victory ${out.small.byVictory} · ${out.small.readingsPerS} readings/s</span>`;
   $('result').style.display = 'flex'; speak(`Done. Boxes ${out.small.ok} of 8. Tilt ${out.tilt.ok} of 6.`); beep(990, 0.2);
 }
